@@ -16,6 +16,8 @@ Round-trip between **Adobe After Effects** and **Rive**, driven from the command
   project (`rive create --from-rev`, `rive create --from-remote-file`); `rive push` sends the project to the Rive
   Editor (the file it is bound to in your account), and `rive open <fileId>` opens it there.
 - **Rive Shader** — an After Effects effect plugin that runs a Rive post-process shader (`.wgsl`) as is.
+- **Rive Player** — an After Effects effect plugin that plays a `.riv` (or a Rive CLI project) in a layer, with time
+  and view model properties as keyable parameters (prototype, macOS).
 - **fxlib** — native After Effects effects re-implemented in WGSL and measured against AE renders, so that effects
   survive the trip both ways.
 - **review kit** — Frame.io-like review inside the **Rive Viewer** (`rive <project>`, the Rive CLI's viewer): timeline,
@@ -111,6 +113,7 @@ python3 review-kit/review_install.py out/demo
 | [docs/fxlib.md](docs/fxlib.md) | the WGSL library of After Effects effects and how each one is measured |
 | [docs/fxlib-roadmap.md](docs/fxlib-roadmap.md) | every native After Effects effect: done, unverified, to do, not planned |
 | [docs/rive-shader-plugin.md](docs/rive-shader-plugin.md) | the After Effects plugin, WGSL conventions, image meshes |
+| [docs/rive-player-plugin.md](docs/rive-player-plugin.md) | Rive Player: a `.riv` played in an After Effects layer, retimed with keyframes |
 | [docs/review-kit.md](docs/review-kit.md) | review notes in the Rive Viewer |
 | [docs/agents.md](docs/agents.md) | using the tools from a coding agent |
 

@@ -1,0 +1,376 @@
+// Direct backend: a .riv played by rive-runtime (Luau scripting on) and drawn by the Rive Renderer on Metal, in
+// process. One Metal device / queue / RenderContext for the process, one artboard instance per file.
+// Compiled with rive-runtime's own flags (-fno-rtti -fno-exceptions and its WITH_RIVE_* defines).
+#import <Metal/Metal.h>
+
+#include "RvCore.h"
+#include "RvRive.h"
+
+#include "rive/animation/state_machine_instance.hpp"
+#include "rive/artboard.hpp"
+#include "rive/file.hpp"
+#include "rive/relative_local_asset_loader.hpp"
+#include "rive/renderer/cmd/deferred_replayer.hpp"
+#include "rive/renderer/cmd/deferred_session.hpp"
+#include "rive/renderer/metal/render_context_metal_impl.h"
+#include "rive/renderer/ore/ore_context.hpp"
+#include "rive/renderer/render_canvas.hpp"
+#include "rive/renderer/render_context_impl.hpp"
+#include "rive/renderer/render_context.hpp"
+#include "rive/renderer/rive_renderer.hpp"
+#include "rive/scene.hpp"
+#include "rive/viewmodel/runtime/viewmodel_instance_boolean_runtime.hpp"
+#include "rive/viewmodel/runtime/viewmodel_instance_color_runtime.hpp"
+#include "rive/viewmodel/runtime/viewmodel_instance_number_runtime.hpp"
+#include "rive/viewmodel/runtime/viewmodel_instance_runtime.hpp"
+#include "rive/viewmodel/runtime/viewmodel_instance_string_runtime.hpp"
+#include "rive/viewmodel/runtime/viewmodel_runtime.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <sys/stat.h>
+
+namespace rv {
+namespace {
+
+// Everything that touches the GPU context or a Luau VM runs under this one lock.
+std::mutex g_gpuMutex;
+id<MTLDevice> g_device = nil;
+id<MTLCommandQueue> g_queue = nil;
+std::unique_ptr<rive::gpu::RenderContext> g_ctx;
+uint64_t g_frameNumber = 0;
+
+bool ensureGpu(std::string& err) {
+    if (g_ctx) return true;
+    g_device = MTLCreateSystemDefaultDevice();
+    if (!g_device) { err = "no Metal device"; return false; }
+    g_queue = [g_device newCommandQueue];
+    rive::gpu::RenderContextMetalImpl::ContextOptions opts;
+    // a render must never show a half-compiled frame: shaders compile before the draw that needs them
+    opts.shaderCompilationMode = rive::gpu::ShaderCompilationMode::alwaysSynchronous;
+    g_ctx = rive::gpu::RenderContextMetalImpl::MakeContext(g_device, opts);
+    if (!g_ctx) { err = "the Rive renderer could not start on Metal"; return false; }
+    g_ctx->static_impl_cast<rive::gpu::RenderContextMetalImpl>()->setCommandQueue(g_queue);
+    logLine(std::string("Rive renderer ready on ") + g_device.name.UTF8String);
+    return true;
+}
+
+const char* typeName(rive::DataType t) {
+    switch (t) {
+        case rive::DataType::number: return "number";
+        case rive::DataType::boolean: return "boolean";
+        case rive::DataType::color: return "color";
+        case rive::DataType::string: return "string";
+        case rive::DataType::trigger: return "trigger";
+        case rive::DataType::enumType: return "enum";
+        case rive::DataType::viewModel: return "viewModel";
+        case rive::DataType::list: return "list";
+        default: return "other";
+    }
+}
+
+// Replays one recorded frame on the shared context: script canvases first (each in its own frame), Ore (script GPU)
+// passes, then the screen frame, left open for the caller to flush into the layer's texture.
+class Sink : public rive::cmd::DeferredFrameSink {
+public:
+    Sink(rive::gpu::RenderTargetMetal* target, int w, int h, uint32_t clear) : target_(target), w_(w), h_(h), clear_(clear) {}
+    rive::Factory* factory() override { return g_ctx.get(); }
+    rive::gpu::RenderContext* renderContext() override { return g_ctx.get(); }
+    rive::Renderer* beginScreenFrame(uint64_t) override {
+        rive::gpu::RenderContext::FrameDescriptor fd;
+        fd.renderTargetWidth = (uint32_t)w_;
+        fd.renderTargetHeight = (uint32_t)h_;
+        fd.loadAction = preserved_ ? rive::gpu::LoadAction::preserveRenderTarget : rive::gpu::LoadAction::clear;
+        fd.clearColor = clear_;
+        g_ctx->beginFrame(fd);
+        screen_ = std::make_unique<rive::RiveRenderer>(g_ctx.get());
+        open_ = true;
+        return screen_.get();
+    }
+    void beginOreFrame() override {
+        if (auto* ore = g_ctx->getOreContext()) {
+            rive::ore::Context::FrameDescriptor fd{};
+            fd.currentFrameNumber = g_frameNumber + 1;
+            fd.safeFrameNumber = g_frameNumber > 2 ? g_frameNumber - 2 : 0;
+            ore->beginFrame(fd);
+        }
+    }
+    void endOreFrame() override {
+        if (auto* ore = g_ctx->getOreContext()) { ore->finishOpenPassesFrom(0); ore->endFrame(); }
+    }
+    void afterOreFrame() override { g_ctx->impl()->scrubStateAfterOre(); }
+    rive::gpu::RenderTarget* targetRenderTarget() override { return target_; }
+    void setTargetPreserved(bool p) override { preserved_ = p; }
+    rive::Renderer* beginCanvasContent(rive::gpu::RenderCanvas* canvas, uint32_t clearColor) override {
+        canvas_ = canvas;
+        rive::gpu::RenderContext::FrameDescriptor fd;
+        fd.renderTargetWidth = canvas->width();
+        fd.renderTargetHeight = canvas->height();
+        fd.loadAction = rive::gpu::LoadAction::clear;
+        fd.clearColor = clearColor;
+        g_ctx->beginFrame(fd);
+        canvasRenderer_ = std::make_unique<rive::RiveRenderer>(g_ctx.get());
+        return canvasRenderer_.get();
+    }
+    void endCanvasContent() override {
+        if (!canvas_) return;
+        @autoreleasepool {
+            id<MTLCommandBuffer> cb = [g_queue commandBuffer];
+            rive::gpu::RenderContext::FlushResources fr;
+            fr.renderTarget = canvas_->renderTarget();
+            fr.externalCommandBuffer = (__bridge void*)cb;
+            fr.currentFrameNumber = ++g_frameNumber;
+            fr.safeFrameNumber = g_frameNumber > 2 ? g_frameNumber - 2 : 0;
+            g_ctx->flush(fr);
+            [cb commit];
+        }
+        canvasRenderer_.reset();
+        canvas_ = nullptr;
+    }
+    bool screenOpen() const { return open_; }
+
+private:
+    rive::gpu::RenderTargetMetal* target_;
+    int w_, h_;
+    uint32_t clear_;
+    bool preserved_ = false, open_ = false;
+    std::unique_ptr<rive::RiveRenderer> screen_, canvasRenderer_;
+    rive::gpu::RenderCanvas* canvas_ = nullptr;
+};
+
+const double kStep = 1.0 / 60.0;   // the viewer's step: scripts and state machines see the same advances
+
+// One playing instance of the file. A file keeps a few of them: two layers reading the same .riv at different times
+// (or with different values) each keep their own, so neither is replayed from 0 at every frame.
+struct Player {
+    std::unique_ptr<rive::ArtboardInstance> artboard;
+    std::unique_ptr<rive::Scene> scene;
+    rive::rcp<rive::ViewModelInstance> vmi;
+    rive::rcp<rive::ViewModelInstanceRuntime> vm;
+    std::map<std::string, std::string> sent;
+    double time = 0;
+    bool advancedOnce = false;
+    uint64_t lastUse = 0;
+};
+const size_t kMaxPlayers = 4;
+
+class RivSource : public Source {
+public:
+    explicit RivSource(std::string path) : path_(std::move(path)) {}
+    ~RivSource() override {
+        std::lock_guard<std::mutex> lk(g_gpuMutex);
+        players_.clear();
+        file_ = nullptr;
+        replayer_.reset();
+        session_.reset();
+        target_ = nullptr;
+        texture_ = nil;
+        readback_ = nil;
+    }
+    const std::vector<Prop>& props() override {
+        std::lock_guard<std::mutex> lk(g_gpuMutex);
+        std::string err;
+        ensureFile(err);
+        return props_;
+    }
+    std::string describe() override { return path_ + " (rive-runtime, Metal)"; }
+
+    bool frame(double t, const std::vector<Value>& values, int w, int h, bool alpha, Frame& out, std::string& err) override {
+        std::lock_guard<std::mutex> lk(g_gpuMutex);
+        @autoreleasepool {
+            if (w <= 0 || h <= 0) { err = "empty size"; return false; }
+            if (t < 0) t = 0;
+            if (!ensureFile(err)) return false;
+            // state machines and scripts only run forward: going back = a fresh instance replayed from 0
+            Player* pl = pick(t, values, err);
+            if (!pl) return false;
+            const bool changed = applyValues(*pl, values);
+            double left = t - pl->time;
+            while (left > 1e-9) {
+                const double dt = left > kStep ? kStep : left;
+                pl->scene->advanceAndApply((float)dt);
+                left -= dt;
+            }
+            if (!pl->advancedOnce || changed) pl->scene->advanceAndApply(0);   // settle bindings before the draw
+            pl->advancedOnce = true;
+            pl->time = t;
+            pl->lastUse = ++useClock_;
+
+            if (!texture_ || w != w_ || h != h_) {
+                MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
+                d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+                d.storageMode = MTLStorageModePrivate;
+                texture_ = [g_device newTextureWithDescriptor:d];
+                readback_ = [g_device newBufferWithLength:(NSUInteger)w * h * 4 options:MTLResourceStorageModeShared];
+                target_ = g_ctx->static_impl_cast<rive::gpu::RenderContextMetalImpl>()->makeRenderTarget(MTLPixelFormatRGBA8Unorm, w, h);
+                target_->setTargetTexture(texture_);
+                w_ = w; h_ = h;
+            }
+            // The frame is recorded (2D + script canvases + script GPU passes), then replayed on the real context.
+            Sink sink(target_.get(), w, h, alpha ? 0x00000000 : 0xFF1D1D1D);
+            session_->oreContext().setTarget(rive::ore::Context::TargetDesc::color8((uint32_t)w, (uint32_t)h, false));
+            session_->recordOreReplayMarker();
+            {
+                auto renderer = session_->makeScreenRenderer();
+                renderer->save();
+                renderer->align(rive::Fit::contain, rive::Alignment::center, rive::AABB(0, 0, (float)w, (float)h), pl->artboard->bounds());
+                pl->artboard->drawInternal(renderer.get());
+                renderer->restore();
+            }
+            replayer_->replayFrame(*session_, sink);
+            session_->resetFrame();
+            if (!sink.screenOpen()) sink.beginScreenFrame(0);   // nothing drawn: still clear the target
+            id<MTLCommandBuffer> cb = [g_queue commandBuffer];
+            rive::gpu::RenderContext::FlushResources fr;
+            fr.renderTarget = target_.get();
+            fr.externalCommandBuffer = (__bridge void*)cb;
+            fr.currentFrameNumber = ++g_frameNumber;
+            fr.safeFrameNumber = g_frameNumber > 2 ? g_frameNumber - 2 : 0;
+            g_ctx->flush(fr);
+            id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+            [blit copyFromTexture:texture_ sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
+                         toBuffer:readback_ destinationOffset:0 destinationBytesPerRow:(NSUInteger)w * 4 destinationBytesPerImage:(NSUInteger)w * h * 4];
+            [blit endEncoding];
+            [cb commit];
+            [cb waitUntilCompleted];
+            out.width = w;
+            out.height = h;
+            out.rgba.resize((size_t)w * h * 4);
+            memcpy(out.rgba.data(), readback_.contents, out.rgba.size());   // premultiplied RGBA8, top row first
+            return true;
+        }
+    }
+
+private:
+    bool ensureFile(std::string& err) {
+        if (!ensureGpu(err)) return false;
+        struct stat st;
+        if (stat(path_.c_str(), &st) != 0) { err = "cannot read " + path_; return false; }
+        if (file_ && st.st_mtime == mtime_ && st.st_size == size_) return true;
+        std::ifstream f(path_, std::ios::binary);
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        players_.clear();
+        file_ = nullptr;
+        replayer_.reset();
+        session_.reset();
+        auto* ore = g_ctx->getOreContext();
+        if (!ore) { err = "the Rive renderer has no script GPU context"; return false; }
+        // importing through the session makes the file's resources recordable (script canvases need it)
+        session_ = std::make_unique<rive::cmd::DeferredSession>(rive::ore::ReplayCaps::from(*ore));
+        session_->bindRenderContext(g_ctx.get());
+        replayer_ = std::make_unique<rive::cmd::DeferredReplayer>();
+        rive::ImportResult res = rive::ImportResult::success;
+        auto loader = rive::make_rcp<rive::RelativeLocalAssetLoader>(path_);   // out-of-band assets next to the file
+        file_ = rive::File::import(bytes, session_.get(), &res, loader);
+        if (!file_) { err = "not a readable .riv (import result " + std::to_string((int)res) + "): " + path_; return false; }
+        mtime_ = st.st_mtime;
+        size_ = st.st_size;
+        auto first = instantiate(err);
+        if (!first) { file_ = nullptr; return false; }
+        props_.clear();
+        if (first->vm) collectProps(first->vm.get(), "", 0);
+        char b[256];
+        snprintf(b, sizeof b, "%s: artboard '%s' %gx%g, %zu view model properties", path_.c_str(), first->artboard->name().c_str(),
+                 (double)first->artboard->width(), (double)first->artboard->height(), props_.size());
+        players_.push_back(std::move(first));
+        logLine(b);
+        return true;
+    }
+    void collectProps(rive::ViewModelInstanceRuntime* vm, const std::string& prefix, int depth) {
+        for (const auto& pd : vm->properties()) {
+            const std::string path = prefix + pd.name;
+            Prop p;
+            p.path = path;
+            p.type = typeName(pd.type);
+            char b[64];
+            if (pd.type == rive::DataType::number) { if (auto* n = vm->propertyNumber(pd.name)) { snprintf(b, sizeof b, "%.6g", (double)n->value()); p.value = b; } }
+            else if (pd.type == rive::DataType::boolean) { if (auto* n = vm->propertyBoolean(pd.name)) p.value = n->value() ? "true" : "false"; }
+            else if (pd.type == rive::DataType::color) { if (auto* n = vm->propertyColor(pd.name)) { snprintf(b, sizeof b, "%08X", (unsigned)n->value()); p.value = b; } }
+            else if (pd.type == rive::DataType::viewModel && depth < 3) {
+                if (auto child = vm->propertyViewModel(pd.name)) collectProps(child.get(), path + "/", depth + 1);
+                continue;
+            }
+            props_.push_back(p);
+        }
+    }
+    std::unique_ptr<Player> instantiate(std::string& err) {
+        auto p = std::make_unique<Player>();
+        p->artboard = file_->artboardDefault();
+        if (!p->artboard) { err = "no artboard in " + path_; return nullptr; }
+        p->scene = p->artboard->defaultScene();
+        if (!p->scene) { err = "nothing to play in " + path_; return nullptr; }
+        p->vmi = file_->createDefaultViewModelInstance(p->artboard.get());
+        if (p->vmi) {
+            p->scene->bindViewModelInstance(p->vmi);
+            p->vm = rive::make_rcp<rive::ViewModelInstanceRuntime>(p->vmi);
+        }
+        return p;
+    }
+    static bool sameValues(const Player& p, const std::vector<Value>& values) {
+        if (!p.advancedOnce) return true;   // untouched: anyone's
+        if (p.sent.size() != values.size()) return false;
+        for (const auto& v : values) { auto it = p.sent.find(v.path); if (it == p.sent.end() || it->second != v.text) return false; }
+        return true;
+    }
+    // The instance that reaches `t` with the least work. State machines and scripts only run forward, so going back
+    // means a fresh instance replayed from 0.
+    Player* pick(double t, const std::vector<Value>& values, std::string& err) {
+        Player *same = nullptr, *other = nullptr;   // the latest not past t: with these values / with other values
+        for (auto& p : players_) {
+            if (p->time > t + 1e-6) continue;
+            Player*& slot = sameValues(*p, values) ? same : other;
+            if (!slot || p->time > slot->time) slot = p.get();
+        }
+        if (same) return same;
+        // an instance with other values is another layer's: leave it alone while there is room for a new one
+        if (other && players_.size() >= kMaxPlayers) return other;
+        auto fresh = instantiate(err);
+        if (!fresh) return nullptr;
+        if (players_.size() >= kMaxPlayers) {
+            size_t lru = 0;
+            for (size_t i = 1; i < players_.size(); ++i) if (players_[i]->lastUse < players_[lru]->lastUse) lru = i;
+            players_[lru] = std::move(fresh);
+            return players_[lru].get();
+        }
+        players_.push_back(std::move(fresh));
+        return players_.back().get();
+    }
+    bool applyValues(Player& pl, const std::vector<Value>& values) {
+        if (!pl.vm) return false;
+        bool changed = false;
+        for (const auto& v : values) {
+            auto it = pl.sent.find(v.path);
+            if (it != pl.sent.end() && it->second == v.text) continue;
+            pl.sent[v.path] = v.text;
+            changed = true;
+            if (v.text == "true" || v.text == "false") { if (auto* p = pl.vm->propertyBoolean(v.path)) { p->value(v.text == "true"); continue; } }
+            if (v.text.size() == 8) { if (auto* p = pl.vm->propertyColor(v.path)) { p->value((int)strtoul(v.text.c_str(), nullptr, 16)); continue; } }
+            if (auto* p = pl.vm->propertyNumber(v.path)) { p->value((float)atof(v.text.c_str())); continue; }
+            if (auto* p = pl.vm->propertyString(v.path)) p->value(v.text);
+        }
+        return changed;
+    }
+
+    std::string path_;
+    time_t mtime_ = 0;
+    off_t size_ = 0;
+    std::unique_ptr<rive::cmd::DeferredSession> session_;   // declared before the file: destroyed after it
+    std::unique_ptr<rive::cmd::DeferredReplayer> replayer_;
+    rive::rcp<rive::File> file_;
+    std::vector<std::unique_ptr<Player>> players_;
+    uint64_t useClock_ = 0;
+    std::vector<Prop> props_;
+    int w_ = 0, h_ = 0;
+    id<MTLTexture> texture_ = nil;
+    id<MTLBuffer> readback_ = nil;
+    rive::rcp<rive::gpu::RenderTargetMetal> target_;
+};
+
+}  // namespace
+
+std::shared_ptr<Source> openRivFile(const std::string& path) { return std::make_shared<RivSource>(path); }
+
+}  // namespace rv

@@ -1,0 +1,51 @@
+// rv_frame — the plugin's core without After Effects: render frames of a Rive CLI project to PNG and time them.
+//   rv_frame <project-dir> [-t seconds]... [-d path=value]... [-s WxH] [--opaque] [-o out_prefix] [--props]
+// Several -t render in the given order through one session (forward = advance, backward = reload + replay).
+#include "RvCore.h"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+int main(int argc, char** argv) {
+    if (argc < 2) { std::fprintf(stderr, "usage: rv_frame <project-dir> [-t s]... [-d path=value]... [-s WxH] [--opaque] [-o prefix] [--props]\n"); return 2; }
+    std::vector<double> times;
+    std::vector<rv::Value> values;
+    int w = 1920, h = 1080;
+    bool alpha = true, listProps = false;
+    std::string prefix = "frame";
+    for (int i = 2; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "-t" && i + 1 < argc) times.push_back(std::atof(argv[++i]));
+        else if (a == "-d" && i + 1 < argc) { std::string kv = argv[++i]; size_t e = kv.find('='); if (e != std::string::npos) values.push_back({kv.substr(0, e), kv.substr(e + 1)}); }
+        else if (a == "-s" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &w, &h);
+        else if (a == "-o" && i + 1 < argc) prefix = argv[++i];
+        else if (a == "--opaque") alpha = false;
+        else if (a == "--props") listProps = true;
+    }
+    std::string err;
+    auto src = rv::Source::open(argv[1], err);
+    if (!src) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
+    if (listProps) for (auto& p : src->props()) std::printf("prop %-24s %-8s %s\n", p.path.c_str(), p.type.c_str(), p.value.c_str());
+    int n = 0;
+    for (double t : times) {
+        rv::Frame f;
+        auto t0 = std::chrono::steady_clock::now();
+        if (!src->frame(t, values, w, h, alpha, f, err)) { std::fprintf(stderr, "t=%g: %s\n", t, err.c_str()); return 1; }
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        // premultiplied -> straight for the PNG
+        std::vector<uint8_t> s = f.rgba;
+        size_t transparent = 0, partial = 0;
+        for (size_t i = 0; i < s.size(); i += 4) {
+            unsigned a = s[i + 3];
+            if (a == 0) ++transparent; else if (a < 255) { ++partial; for (int c = 0; c < 3; ++c) s[i + c] = (uint8_t)std::min(255u, (s[i + c] * 255u + a / 2) / a); }
+        }
+        char name[1024];
+        std::snprintf(name, sizeof name, "%s_%02d_t%.3f.png", prefix.c_str(), n++, t);
+        rv::writePng(name, f.width, f.height, s);
+        std::printf("t=%7.3f s  %dx%d  %7.1f ms  transparent %.1f %%  semi %.1f %%  -> %s\n", t, f.width, f.height, ms,
+                    100.0 * transparent / (s.size() / 4), 100.0 * partial / (s.size() / 4), name);
+    }
+    rv::closeAllSources();
+    return 0;
+}
