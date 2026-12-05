@@ -8,3 +8,5 @@ keyable parameters. Documentation: [docs/rive-player-plugin.md](../../docs/rive-
 ./build.sh install    # copy into After Effects (After Effects closed)
 ./build.sh dist       # zip
 ```
+
+Windows (compiled by the CI, not yet run in After Effects there): `.\build.ps1 runtime`, then `.\build.ps1`.

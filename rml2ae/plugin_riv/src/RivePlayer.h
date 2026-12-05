@@ -10,7 +10,7 @@
 
 #define RV_MAJOR_VERSION   0
 #define RV_MINOR_VERSION   1
-#define RV_BUG_VERSION     0
+#define RV_BUG_VERSION     1
 #define RV_STAGE_VERSION   PF_Stage_DEVELOP
 #define RV_BUILD_VERSION   1
 
@@ -28,6 +28,7 @@ enum {
     RV_PARAM_INPUT = 0,
     RV_PARAM_SOURCE,        // registry id (integer, scriptable), 0 = nothing
     RV_PARAM_LOAD,          // "Load Rive project…" button
+    RV_PARAM_ARTBOARD,      // 0 = the file's default artboard, n = its n-th artboard (the name shows in the label)
     RV_PARAM_LAYER_TIME,    // on: the Rive time is the layer's time; off: the "Time" parameter
     RV_PARAM_TIME,          // seconds, keyable: this is the retiming handle
     RV_PARAM_ALPHA,         // transparent background (two passes) or opaque (one pass, faster)
@@ -47,6 +48,7 @@ enum {
     RV_ID_LAYER_TIME = 3,
     RV_ID_TIME = 4,
     RV_ID_ALPHA = 5,
+    RV_ID_ARTBOARD = 6,
     RV_ID_N1 = 10,   // .. 21
     RV_ID_B1 = 30,   // .. 35
     RV_ID_C1 = 40    // .. 43

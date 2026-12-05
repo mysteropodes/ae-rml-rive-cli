@@ -79,7 +79,7 @@ std::shared_ptr<rv::Source> sourceForId(int id, std::string& err) {
     return rv::Source::open(path, err);
 }
 std::string baseName(const std::string& p) {
-    size_t s = p.find_last_of('/');
+    size_t s = p.find_last_of("/\\");
     return s == std::string::npos ? p : p.substr(s + 1);
 }
 
@@ -126,6 +126,8 @@ static PF_Err ParamsSetup(PF_InData* in_data, PF_OutData* out_data) {
     PF_ADD_FLOAT_SLIDERX("Source", 0, 999999, 0, 100, 0, PF_Precision_INTEGER, 0, PF_ParamFlag_SUPERVISE | PF_ParamFlag_CANNOT_TIME_VARY, RV_ID_SOURCE);
     AEFX_CLR_STRUCT(def);
     PF_ADD_BUTTON("", "Load Rive project...", 0, PF_ParamFlag_SUPERVISE | PF_ParamFlag_CANNOT_TIME_VARY, RV_ID_LOAD);
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_FLOAT_SLIDERX("Artboard", 0, 999, 0, 12, 0, PF_Precision_INTEGER, 0, PF_ParamFlag_SUPERVISE | PF_ParamFlag_CANNOT_TIME_VARY, RV_ID_ARTBOARD);
     AEFX_CLR_STRUCT(def);
     PF_ADD_CHECKBOXX("Layer time", TRUE, PF_ParamFlag_SUPERVISE | PF_ParamFlag_CANNOT_TIME_VARY, RV_ID_LAYER_TIME);
     AEFX_CLR_STRUCT(def);
@@ -174,6 +176,21 @@ static PF_Err UpdateParamsUI(PF_InData* in_data, PF_OutData* out_data, PF_ParamD
         std::snprintf(d.PF_DEF_NAME, sizeof(d.PF_DEF_NAME), "%s", label.c_str());
         ERR(pu->PF_UpdateParamUI(in_data->effect_ref, RV_PARAM_SOURCE, &d));
     }
+    const int artboard = (int)std::lround(params[RV_PARAM_ARTBOARD]->u.fs_d.value);
+    {
+        // "Artboard 2/5: Name"; 0 = the file's default one
+        PF_ParamDef d = *params[RV_PARAM_ARTBOARD];
+        std::string label = "Artboard";
+        if (src) {
+            const auto names = src->artboards();
+            const std::string count = std::to_string(names.size());
+            if (artboard <= 0) label = "Artboard: default (0 of " + count + ")";
+            else if (artboard > (int)names.size()) label = "Artboard " + std::to_string(artboard) + ": none, the file has " + count;
+            else label = "Artboard " + std::to_string(artboard) + "/" + count + ": " + names[(size_t)artboard - 1];
+        }
+        std::snprintf(d.PF_DEF_NAME, sizeof(d.PF_DEF_NAME), "%s", label.c_str());
+        ERR(pu->PF_UpdateParamUI(in_data->effect_ref, RV_PARAM_ARTBOARD, &d));
+    }
     {
         // the Time slider only counts when "Layer time" is off
         PF_ParamDef d = *params[RV_PARAM_TIME];
@@ -182,7 +199,7 @@ static PF_Err UpdateParamsUI(PF_InData* in_data, PF_OutData* out_data, PF_ParamD
     }
     std::vector<std::string> nn(RV_NUM_NUMBERS), bn(RV_NUM_BOOLS), cn(RV_NUM_COLORS);
     if (src) {
-        const auto& props = src->props();
+        const auto& props = src->props(artboard);
         PropMap m = mapProps(props);
         for (size_t i = 0; i < props.size(); ++i) {
             if (m.slot[i] == Slot::Number) nn[m.index[i]] = props[i].path;
@@ -215,11 +232,13 @@ static PF_Err UserChangedParam(PF_InData* in_data, PF_OutData* out_data, PF_Para
             else {
                 // Source::open maps a file to its folder; register the folder
                 std::string dir = path;
-                if (dir.size() > 5 && (dir.rfind(".yaml") == dir.size() - 5 || dir.rfind(".rml") == dir.size() - 4)) dir = dir.substr(0, dir.find_last_of('/'));
+                if (dir.size() > 5 && (dir.rfind(".yaml") == dir.size() - 5 || dir.rfind(".rml") == dir.size() - 4)) dir = dir.substr(0, dir.find_last_of("/\\"));
                 int id = rv::registerSource(dir);
                 if (id > 0) {
                     params[RV_PARAM_SOURCE]->u.fs_d.value = id;
                     params[RV_PARAM_SOURCE]->uu.change_flags = PF_ChangeFlag_CHANGED_VALUE;
+                    params[RV_PARAM_ARTBOARD]->u.fs_d.value = 0;   // a new file starts on its default artboard
+                    params[RV_PARAM_ARTBOARD]->uu.change_flags = PF_ChangeFlag_CHANGED_VALUE;
                     setStatus(id, "");
                     rv::logLine("registered " + std::to_string(id) + " -> " + dir);
                     which = nullptr;
@@ -227,12 +246,14 @@ static PF_Err UserChangedParam(PF_InData* in_data, PF_OutData* out_data, PF_Para
             }
         }
     }
-    if (!which || which->param_index == RV_PARAM_SOURCE) {
+    // source or artboard changed: that artboard's view model defaults go into the parameters
+    if (!which || which->param_index == RV_PARAM_SOURCE || which->param_index == RV_PARAM_ARTBOARD) {
         const int id = (int)std::lround(params[RV_PARAM_SOURCE]->u.fs_d.value);
+        const int artboard = (int)std::lround(params[RV_PARAM_ARTBOARD]->u.fs_d.value);
         std::string err;
         auto src = sourceForId(id, err);
         if (src) {
-            const auto& props = src->props();
+            const auto& props = src->props(artboard);
             PropMap m = mapProps(props);
             for (size_t i = 0; i < props.size(); ++i) {
                 const std::string& v = props[i].value;
@@ -345,6 +366,7 @@ static PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRend
         ERR2(PF_CHECKIN_PARAM(in_data, &def));
     }
     const int id = (int)std::lround(num[RV_PARAM_SOURCE]);
+    const int artboard = std::max(0, (int)std::lround(num[RV_PARAM_ARTBOARD]));
 
     if (!err && prd && prd->inputChecked) ERR(extra->cb->checkout_layer_pixels(in_data->effect_ref, RV_CHECKOUT_INPUT, &inW));
     ERR(extra->cb->checkout_output(in_data->effect_ref, &outW));
@@ -363,7 +385,7 @@ static PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRend
         if (!err && id > 0 && w > 0 && h > 0) {
             auto src = sourceForId(id, problem);
             if (src) {
-                const auto& props = src->props();
+                const auto& props = src->props(artboard);
                 PropMap m = mapProps(props);
                 std::vector<rv::Value> values;
                 char b[64];
@@ -379,7 +401,7 @@ static PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRend
                 const double seconds = num[RV_PARAM_LAYER_TIME] != 0
                                            ? (in_data->time_scale ? (double)in_data->current_time / in_data->time_scale : 0.0)
                                            : num[RV_PARAM_TIME];
-                have = src->frame(seconds, values, w, h, num[RV_PARAM_ALPHA] != 0, frame, problem);
+                have = src->frame(seconds, values, w, h, num[RV_PARAM_ALPHA] != 0, frame, problem, artboard);
             }
         }
         if (!err) FrameToWorld(have ? &frame : nullptr, prd->layerRect.left - prd->outRect.left, prd->layerRect.top - prd->outRect.top, outW, fmt);

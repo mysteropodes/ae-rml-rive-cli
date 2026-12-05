@@ -8,11 +8,12 @@
 #include <cstring>
 
 int main(int argc, char** argv) {
-    if (argc < 2) { std::fprintf(stderr, "usage: rv_frame <project-dir> [-t s]... [-d path=value]... [-s WxH] [--opaque] [-o prefix] [--props]\n"); return 2; }
+    if (argc < 2) { std::fprintf(stderr, "usage: rv_frame <project-dir> [-t s]... [-d path=value]... [-s WxH] [--opaque] [-o prefix] [--props] [--artboards] [-a n]\n"); return 2; }
     std::vector<double> times;
     std::vector<rv::Value> values;
     int w = 1920, h = 1080;
-    bool alpha = true, listProps = false;
+    bool alpha = true, listProps = false, listArtboards = false;
+    int artboard = 0;
     std::string prefix = "frame";
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
@@ -22,16 +23,19 @@ int main(int argc, char** argv) {
         else if (a == "-o" && i + 1 < argc) prefix = argv[++i];
         else if (a == "--opaque") alpha = false;
         else if (a == "--props") listProps = true;
+        else if (a == "--artboards") listArtboards = true;
+        else if (a == "-a" && i + 1 < argc) artboard = std::atoi(argv[++i]);
     }
     std::string err;
     auto src = rv::Source::open(argv[1], err);
     if (!src) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
-    if (listProps) for (auto& p : src->props()) std::printf("prop %-24s %-8s %s\n", p.path.c_str(), p.type.c_str(), p.value.c_str());
+    if (listArtboards) { int k = 0; for (auto& n : src->artboards()) std::printf("artboard %d %s\n", ++k, n.c_str()); }
+    if (listProps) for (auto& p : src->props(artboard)) std::printf("prop %-24s %-8s %s\n", p.path.c_str(), p.type.c_str(), p.value.c_str());
     int n = 0;
     for (double t : times) {
         rv::Frame f;
         auto t0 = std::chrono::steady_clock::now();
-        if (!src->frame(t, values, w, h, alpha, f, err)) { std::fprintf(stderr, "t=%g: %s\n", t, err.c_str()); return 1; }
+        if (!src->frame(t, values, w, h, alpha, f, err, artboard)) { std::fprintf(stderr, "t=%g: %s\n", t, err.c_str()); src.reset(); rv::closeAllSources(); return 1; }
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         // premultiplied -> straight for the PNG
         std::vector<uint8_t> s = f.rgba;

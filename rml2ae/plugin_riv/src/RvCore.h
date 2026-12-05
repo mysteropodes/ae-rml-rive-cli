@@ -44,10 +44,13 @@ public:
     // or a Rive CLI project folder / its rive.yaml (the rive CLI command stream).
     static std::shared_ptr<Source> open(const std::string& projectDir, std::string& err);
     virtual ~Source() = default;
-    virtual const std::vector<Prop>& props() = 0;
-    // Renders the default artboard at `seconds`, laid out with fit=contain in width x height.
+    // The file's artboards, in file order. `artboard` below: 0 = the default one, n = artboards()[n - 1].
+    virtual std::vector<std::string> artboards() = 0;
+    virtual const std::vector<Prop>& props(int artboard = 0) = 0;   // view model of that artboard
+    // Renders the artboard at `seconds`, laid out with fit=contain in width x height.
     // alpha=false: one pass, opaque (the viewer's background shows through transparent areas).
-    virtual bool frame(double seconds, const std::vector<Value>& values, int width, int height, bool alpha, Frame& out, std::string& err) = 0;
+    virtual bool frame(double seconds, const std::vector<Value>& values, int width, int height, bool alpha, Frame& out, std::string& err,
+                       int artboard = 0) = 0;
     virtual std::string describe() = 0;   // one line for the log / UI
 };
 
