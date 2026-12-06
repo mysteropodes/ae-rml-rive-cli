@@ -6,12 +6,12 @@ séquence PNG.
 
 **État : installé dans `~/AE-Dev-Plugins/` (lié depuis `Plug-Ins/RiveDev` d'AE 2026) et testé dans After Effects 26
 le 05/12** — projet vide, 5 captures `saveFrameToPng` :
-- `coloso_bf.riv`, Layer time décoché, clés Time 0 s→0, 2 s→4, 4 s→1 : les images de la comp à 1 s et 3 s sont
+- `film_postfx.riv`, Layer time décoché, clés Time 0 s→0, 2 s→4, 4 s→1 : les images de la comp à 1 s et 3 s sont
   identiques au pixel près (différence moyenne 0) à `rv_frame -t 2` et `-t 2.5` ;
 - clé sur N3 (`vignette`) 0,35 → 1 : la vignette s'assombrit dans le calque ;
 - deux calques sur `blob_bounce.riv` (dont un décalé de 3 s et réduit à 40 %) : chacun joue à son temps.
 
-- `samples/globe.riv` (globe RATP publié), clés Time 0→0, 2 s→4, 6 s→5 : comp à 1 s, 2 s et 1,52 s identiques au
+- `samples/globe.riv`, clés Time 0→0, 2 s→4, 6 s→5 : comp à 1 s, 2 s et 1,52 s identiques au
   pixel près à `rv_frame -t 2`, `-t 4`, `-t 3.04` (3 captures de plus, même jour).
 
 Non vérifié dans AE : la transparence sur un fichier à fond vide, le bouton « Load… » (boîte de fichier, manuel),
@@ -21,8 +21,8 @@ les projets 16/32 bpc, la lecture d'un dossier projet CLI. Source par script : �
 ## Ajouts du 05/12 au soir (0.1.1) — PAS encore installés dans AE
 
 - **Choix de l'artboard** (paramètre 3). Vérifié hors AE avec `rv_frame` : `--artboards` liste les 22 artboards de
-  `mdarthur_social.riv`, `-a 1` donne la même image que le défaut, `-a 3` une autre, `-a 99` une erreur propre ; en
-  dossier projet (`coloso_bf`, Main / Film) le CLI est relancé avec `--artboard=<nom>`. Les valeurs par défaut du
+  `film_social.riv`, `-a 1` donne la même image que le défaut, `-a 3` une autre, `-a 99` une erreur propre ; en
+  dossier projet (`film_postfx`, Main / Film) le CLI est relancé avec `--artboard=<nom>`. Les valeurs par défaut du
   ViewModel de l'artboard choisi vont dans N/B/C. Pas testé dans AE (demande AE fermé pour installer).
 - **Lecteur `.riv` scindé** : `src/RvRiveSource.inl` (commun) + `src/RvRive.mm` (Metal) + `src/RvRive_d3d11.cpp`
   (Direct3D 11). Après la scission, images identiques au bit près sur macOS (mêmes md5 qu'avant).
@@ -84,9 +84,9 @@ Lecteur direct, 1920×1080 avec alpha, première image 50–450 ms (compilation 
 | fichier | par image | remarque |
 |---|---|---|
 | `blob_bounce.riv` (physique Luau) | 1–11 ms | identique à la capture du CLI |
-| `coloso_bf.riv` (post-effet par canvas de script) | 2–6 ms | identique à la capture du CLI ; `-d vignette=1 -d grain=0.6` change bien l'image |
+| `film_postfx.riv` (post-effet par canvas de script) | 2–6 ms | identique à la capture du CLI ; `-d vignette=1 -d grain=0.6` change bien l'image |
 | `disco_lanes.riv` (jeu, API audio) | 1–5 ms | muet |
-| `mdarthur_anim.riv` | 1–20 ms | 88 % de l'image transparente |
+| `film_anim.riv` | 1–20 ms | 88 % de l'image transparente |
 | deux lectures alternées du même fichier (5 s / 2 s) | 1 ms chacune | une instance par lecture |
 | retour arrière de 6 s à 1 s | 6–7 ms | nouvelle instance rejouée depuis 0 |
 
@@ -95,7 +95,7 @@ Balayage des 38 `.riv` du dossier `07_CODE` (builds publiés + `riv_ref` de la c
 n'ont pas de variante Metal dans le fichier (WGSL, GLSL, HLSL, SPIR-V seulement) → `context:shader()` rend nil ; à
 republier avec le CLI actuel pour vérifier.
 
-Flux CLI (dossier projet) : balle Luau 640×360 avec alpha 7 ms par image ; globe RATP 1920×1080 276–355 ms par
+Flux CLI (dossier projet) : balle Luau 640×360 avec alpha 7 ms par image ; globe 1920×1080 276–355 ms par
 image en avançant, ~1,2 s pour reculer.
 
 Pourquoi le globe reste lent (mesuré dans le flux de commandes, 05/12) : `advance` coûte 7–12 ms, c'est `screenshot`
@@ -115,7 +115,7 @@ le saut dans le temps : ~0,75 s pour avancer de 3 s d'un coup, ~0,5 s pour reven
 - 8 bits par couche, pas de flou de mouvement, pas de déclencheurs ni de chaînes en paramètres, `ScriptInput*` non
   exposés (seul le ViewModel l'est : lier `temps` & co à des propriétés du ViewModel).
 - Polices et images hors du `.riv` : cherchées à côté du fichier.
-- Un projet que le CLI actuel ne compile plus (ex. `mdarthur_anim`, 3 101 erreurs) ne se lit pas en dossier ; son
+- Un projet que le CLI actuel ne compile plus (ex. `film_anim`, 3 101 erreurs) ne se lit pas en dossier ; son
   `.riv` déjà publié, lui, se lit.
 - Non signé (ad hoc) : à signer Developer ID avant de le donner à quelqu'un d'autre.
 
@@ -131,7 +131,7 @@ cd ~/.cache/ae-plugin-deps/rive-runtime/renderer && ../build/build_rive.sh ninja
 
 ```bash
 ./build.sh            # plugin + rv_frame dans ~/.cache/ae-plugin-deps/build-RivePlayer (rien n'est chargé par AE)
-./build.sh install    # copie dans ~/AE-Dev-Plugins — AE fermé, et seulement avec l'accord de Cyril
+./build.sh install    # copie dans ~/AE-Dev-Plugins — AE fermé, et seulement avec l'accord de l'utilisateur
 ~/.cache/ae-plugin-deps/build-RivePlayer/rv_frame <fichier.riv | projet> --props -t 1 -t 2 -d rayon=90 -s 1920x1080 -o /tmp/essai
 ```
 
@@ -164,3 +164,25 @@ recompiler l'interpréteur en `-O3` au lieu de `-Os` n'apporte rien (essai annul
 - `rv_frame --pause s` (repos entre deux rendus, le temps que l'instance se prépare) et `--no-png`.
 - Non fait : compilation native du Luau (gain estimé ≈ 20 % en lecture, mais il faut modifier rive-runtime et
   exécuter du code généré dans le processus d'AE).
+
+## Points de reprise en arrière-plan (06/12, soir)
+
+Journal d'AE après le correctif précédent : l'instance prête d'avance sert bien, mais un saut dans la timeline coûtait
+encore le rattrapage de la simulation (`particules_vent` : environ 5 s simulées par seconde, soit 3 à 4 s pour un saut
+vers 18-22 s), et le cache d'AE qui remonte le temps relançait un rejeu depuis 0 toutes les 48 images.
+- Une instance ne se clone pas : chaque point de reprise est une instance à part, réimportée et avancée depuis 0 avec
+  les valeurs en cours, par des fils d'arrière-plan (jusqu'à 4, sans contexte de rendu lié comme l'instance à 0).
+- Déclenché seulement quand un rattrapage mesuré est lent (plus de 0,25 s pour plus de 0,5 s simulée). L'espacement
+  est fixé une fois (environ 0,4 s de rattrapage, entre 1 et 10 s), doublé tant qu'il en faudrait plus de 12 jusqu'au
+  point le plus lointain demandé. Ordre : celui juste avant la tête de lecture, puis les autres.
+- `pick` adopte le point de reprise le plus proche avant `t` s'il fait gagner plus que la demi-distance d'un pas ;
+  sa place est refaite ensuite. En Live edit, un point fait avec d'autres valeurs sert quand même ; sinon il faut
+  les mêmes valeurs. Ceux des valeurs précédentes restent jusqu'à ce que leur remplaçant soit prêt, et rien n'est
+  refait tant que les valeurs bougent (0,4 s de repos).
+- Mesures hors AE, 480×270 : saut dans la timeline 40 à 420 ms une fois les points prêts (2 à 4 s avant) ; modif puis
+  sauts 130 à 800 ms ; 60 sauts au hasard sans pause : 0,47 s en moyenne ; images identiques au rejeu direct (10
+  fichiers, et rejeu strict avec `density=0.5`) ; mémoire au pic 240 à 425 Mo.
+- Reste incompressible : le premier rendu à l'ouverture (init du script + rattrapage jusqu'à la tête de lecture) et
+  le premier saut fait avant que les points soient prêts (quelques secondes après l'ouverture ou un changement de
+  valeurs en mode strict).
+- `rv_frame --jump t` : temps rendus après les `--edit`, avec les valeurs modifiées.

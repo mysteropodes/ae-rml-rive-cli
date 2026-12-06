@@ -49,9 +49,17 @@ From a script: write `id<TAB>path` lines in `~/Library/Application Support/RiveP
 ## Time
 
 State machines and scripts only run forward. Playing forward advances the scene in 1/60 s steps; going back makes a
-fresh instance and replays it from 0 without drawing. A file keeps up to four playing instances, so two layers reading
+fresh instance and replays it from 0 without drawing. A file keeps up to six playing instances, so two layers reading
 the same `.riv` at different times do not replay each other. View model values are applied at the frame being
 rendered: exact when frames are rendered in order, approximate when jumping in time on a stateful scene.
+
+To keep a heavy script responsive, three things happen around a replay. The frames just before the requested time are
+kept, since the host asks for them next when it caches backward. A fresh instance is always prepared ahead on a
+background thread, so the script's init is not paid on the render thread. And when catching up in time proves slow
+(a simulation that runs only a few times faster than real time), checkpoints are prepared in the background along the
+timeline with the current values: a jump then starts from the nearest one instead of from 0. This applies to files
+whose scripts use neither a canvas nor a GPU pass; the others replay synchronously. Renders stay identical to a direct
+replay; the cost is memory (one instance per checkpoint, at most a dozen) and background CPU after a value changes.
 
 ## Build and install
 

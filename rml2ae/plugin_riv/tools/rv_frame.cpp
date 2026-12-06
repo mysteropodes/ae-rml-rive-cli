@@ -16,6 +16,7 @@ int main(int argc, char** argv) {
     double step = 0;
     bool png = true;
     double pause = 0;
+    std::vector<double> jumps;
     int w = 1920, h = 1080;
     bool alpha = true, listProps = false, listArtboards = false;
     int artboard = 0;
@@ -28,6 +29,7 @@ int main(int argc, char** argv) {
         else if (a == "-o" && i + 1 < argc) prefix = argv[++i];
         else if (a == "--edit" && i + 1 < argc) { std::string kv = argv[++i]; size_t e = kv.find('='); if (e != std::string::npos) edits.push_back({kv.substr(0, e), kv.substr(e + 1)}); }
         else if (a == "--live") live = true;
+        else if (a == "--jump" && i + 1 < argc) jumps.push_back(std::atof(argv[++i]));   // times rendered after the edits, with the edited values
         else if (a == "--pause" && i + 1 < argc) pause = std::atof(argv[++i]);   // seconds of rest before each --edit
         else if (a == "--no-png") png = false;   // timings only
         else if (a == "--step" && i + 1 < argc) step = std::atof(argv[++i]);   // the host's frame duration: frames before a replay are kept
@@ -76,6 +78,23 @@ int main(int argc, char** argv) {
         if (!src->frame(t, values, w, h, alpha, f, err, artboard, live)) { std::fprintf(stderr, "edit: %s\n", err.c_str()); break; }
         std::printf("edit %s=%s at t=%.3f  %7.1f ms  (%s)\n", e.path.c_str(), e.text.c_str(), t,
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), live ? "live" : "replay from 0");
+    }
+    for (double t : jumps) {
+        if (pause > 0) std::this_thread::sleep_for(std::chrono::duration<double>(pause));
+        rv::Frame f;
+        auto t0 = std::chrono::steady_clock::now();
+        rv::FrameHints hints;
+        hints.frameStep = step;
+        if (!src->frame(t, values, w, h, alpha, f, err, artboard, live, &hints)) { std::fprintf(stderr, "jump: %s\n", err.c_str()); break; }
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        char name[1024];
+        std::snprintf(name, sizeof name, "%s_jump_t%.3f.png", prefix.c_str(), t);
+        if (png) {
+            std::vector<uint8_t> s = f.rgba;
+            for (size_t i = 0; i < s.size(); i += 4) { unsigned a = s[i + 3]; if (a && a < 255) for (int c = 0; c < 3; ++c) s[i + c] = (uint8_t)std::min(255u, (s[i + c] * 255u + a / 2) / a); }
+            rv::writePng(name, f.width, f.height, s);
+        }
+        std::printf("jump t=%7.3f s  %7.1f ms\n", t, ms);
     }
     rv::closeAllSources();
     return 0;
