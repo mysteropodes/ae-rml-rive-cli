@@ -61,6 +61,25 @@ timeline with the current values: a jump then starts from the nearest one instea
 whose scripts use neither a canvas nor a GPU pass; the others replay synchronously. Renders stay identical to a direct
 replay; the cost is memory (two instances per checkpoint, at most a dozen checkpoints) and low-priority background CPU after a value changes.
 
+## Live panel (real-time preview)
+
+The effect answers After Effects, which asks for frames at any time in any order; a scripted simulation only runs
+forward, so a heavy script cannot be real time there. The **Rive Player Live** panel (`rml2ae/plugin_riv/panel`, a CEP
+extension using the Rive web runtime) plays the `.riv` continuously instead, so editing a view model value is always
+real time.
+
+- **From layer** loads the file, artboard and values of the Rive Player effect on the selected layer; **Open…** loads
+  any `.riv`.
+- Number fields work like After Effects': drag to change (Shift ×10, Alt ×0.1), click to type. The left column shows
+  the effect parameter each property maps to (N1..N12, B1..B6, C1..C4); "—" marks a property the effect has no slot
+  for, editable in the preview only.
+- **Send to effect** writes the values to the effect, as keyframes at the current time when "as keyframes" is ticked
+  or the parameter already has keyframes. **Restart** replays from 0 with the current values.
+- Install on macOS: `rml2ae/plugin_riv/panel/install.sh` (fetches the runtime with npm, copies the extension, turns
+  on the CEP debug mode), restart After Effects, then Window > Extensions > Rive Player Live.
+- Checked in a browser only so far; loading inside After Effects and the two bridge buttons are untested. The panel
+  shows the Rive file alone, not the composition, and reads `.riv` files, not project folders.
+
 ## Build and install
 
 Requirements: Xcode with its **Metal Toolchain** component (`xcodebuild -downloadComponent MetalToolchain`), CMake,

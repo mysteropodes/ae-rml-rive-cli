@@ -1,0 +1,323 @@
+// Rive Player Live: plays a .riv forward in real time beside After Effects, with its view model values editable, and
+// sends those values to the Rive Player effect. A scripted simulation only runs forward: here it is never asked to
+// jump in time, so editing stays real time whatever the script costs in the effect.
+(function () {
+  'use strict';
+  var R = window.rive;
+  var inCep = !!(window.__adobe_cep__ && window.cep && window.cep.fs);
+  var $ = function (id) { return document.getElementById(id); };
+  var cv = $('cv'), stage = $('stage'), msg = $('msg'), statusEl = $('status');
+
+  var st = {
+    bytes: null,        // Uint8Array of the .riv
+    name: '',
+    artboardIndex: 0,   // 0 = the file's default, n = the n-th (as in the effect)
+    artboardName: undefined,
+    rive: null,
+    vmi: null,
+    props: [],          // [{name, type, slot}] in view model order
+    vals: {},           // name -> value set here (number | boolean | colour int | string)
+    elapsed: 0,
+    last: 0,
+    frames: 0, fpsAt: 0,
+    size: [1920, 1080],
+  };
+  var SLOTS = { number: 12, boolean: 6, color: 4 };
+  var LETTER = { number: 'N', boolean: 'B', color: 'C' };
+
+  function status(text, err) { statusEl.textContent = text || ''; statusEl.className = err ? 'err' : 'dim'; }
+  function say(text) { msg.textContent = text || ''; msg.style.display = text ? 'flex' : 'none'; }
+
+  // ---- host bridge
+  function host(script, done) {
+    if (!inCep) { done('ERR:not running inside After Effects'); return; }
+    window.__adobe_cep__.evalScript(script, function (res) { done(res === 'EvalScript error.' ? 'ERR:script error in After Effects' : String(res)); });
+  }
+  function readFileBytes(path) {
+    var r = window.cep.fs.readFile(path, window.cep.encoding.Base64);
+    if (r.err) return null;
+    var bin = atob(r.data), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function wasmReady() {
+    if (!inCep) { R.RuntimeLoader.setWasmUrl('lib/rive.wasm'); return; }
+    // a panel is a file:// page: hand the runtime its wasm as a blob instead of a file URL it may not fetch
+    var dir = decodeURIComponent(location.pathname).replace(/\/[^\/]*$/, '');
+    if (/^\/[A-Za-z]:\//.test(dir)) dir = dir.substring(1);
+    var b = readFileBytes(dir + '/lib/rive.wasm');
+    R.RuntimeLoader.setWasmUrl(b ? URL.createObjectURL(new Blob([b], { type: 'application/wasm' })) : 'lib/rive.wasm');
+  }
+
+  // ---- playback
+  function layoutCanvas() {
+    var w = stage.clientWidth, ratio = st.size[1] / st.size[0];
+    var maxH = Math.max(80, Math.floor(document.body.clientHeight * 0.5));
+    var h = Math.round(w * ratio);
+    if (h > maxH) { h = maxH; w = Math.round(h / ratio); }
+    cv.style.width = w + 'px'; cv.style.height = h + 'px';
+    if (st.rive) { try { st.rive.resizeDrawingSurfaceToCanvas(); } catch (e) {} }
+  }
+  function start() {
+    if (st.rive) { try { st.rive.cleanup(); } catch (e) {} st.rive = null; st.vmi = null; }
+    if (!st.bytes) return;
+    say('Loading…');
+    st.elapsed = 0; st.last = 0;
+    var first = true;
+    var r = new R.Rive({
+      buffer: st.bytes.buffer.slice(st.bytes.byteOffset, st.bytes.byteOffset + st.bytes.byteLength),
+      canvas: cv,
+      artboard: st.artboardName,
+      autoplay: false,
+      autoBind: true,
+      layout: new R.Layout({ fit: R.Fit.Contain }),
+      onLoad: function () {
+        if (!first) return;
+        first = false;
+        var sm = r.stateMachineNames || [];
+        var b = r.bounds;
+        if (b) st.size = [Math.max(1, b.maxX - b.minX), Math.max(1, b.maxY - b.minY)];
+        st.rive = r;
+        layoutCanvas();
+        if (sm.length) r.play(sm[0]); else r.play();
+        st.vmi = r.viewModelInstance || null;
+        listProps();
+        applyAll();
+        say('');
+        $('play').textContent = 'Pause';
+      },
+      onLoadError: function (e) { say('This file could not be loaded.'); status(String((e && e.data) || e), true); },
+    });
+    r.on(R.EventType.Advance, function () { st.frames++; });
+  }
+  function resolveArtboard(done) {
+    // the effect numbers artboards in file order; the runtime wants a name
+    st.artboardName = undefined;
+    if (!st.artboardIndex) { done(); return; }
+    var probe = new R.RiveFile({ buffer: st.bytes.buffer.slice(st.bytes.byteOffset, st.bytes.byteOffset + st.bytes.byteLength), onLoad: function () {
+      try {
+        var f = probe.getInstance();
+        var a = f.artboardByIndex(st.artboardIndex - 1);
+        if (a) { st.artboardName = a.name; a.delete(); }
+      } catch (e) {}
+      try { probe.cleanup(); } catch (e2) {}
+      done();
+    }, onLoadError: function () { done(); } });
+    probe.init();
+  }
+  function load(bytes, name, artboardIndex) {
+    st.bytes = bytes; st.name = name; st.artboardIndex = artboardIndex || 0; st.vals = {};
+    $('file').textContent = name; $('file').title = name;
+    resolveArtboard(start);
+  }
+  function tick(now) {
+    requestAnimationFrame(tick);
+    var playing = st.rive && st.rive.isPlaying;
+    if (playing && st.last) st.elapsed += Math.min(0.25, (now - st.last) / 1000);
+    st.last = now;
+    $('clock').textContent = st.elapsed.toFixed(2) + ' s';
+    if (now - st.fpsAt >= 1000) {
+      $('fps').textContent = st.rive ? Math.round(st.frames * 1000 / (now - st.fpsAt)) + ' fps' : '';
+      st.frames = 0; st.fpsAt = now;
+    }
+  }
+
+  // ---- view model
+  function accessor(p) {
+    var v = st.vmi;
+    if (!v) return null;
+    if (p.type === 'number') return v.number(p.name);
+    if (p.type === 'boolean') return v.boolean(p.name);
+    if (p.type === 'color') return v.color(p.name);
+    if (p.type === 'string') return v.string(p.name);
+    if (p.type === 'enumType') return v.enum(p.name);
+    if (p.type === 'trigger') return v.trigger(p.name);
+    return null;
+  }
+  function setValue(p, value) {
+    st.vals[p.name] = value;
+    var a = accessor(p);
+    if (a) { try { a.value = value; } catch (e) {} }
+    scheduleAuto();
+  }
+  function applyAll() {
+    st.props.forEach(function (p) {
+      if (!(p.name in st.vals)) return;
+      var a = accessor(p);
+      if (a) { try { a.value = st.vals[p.name]; } catch (e) {} }
+    });
+  }
+  function hex2(n) { n = Math.max(0, Math.min(255, Math.round(n))); return (n < 16 ? '0' : '') + n.toString(16); }
+  function colourHex(argb) { return '#' + hex2((argb >> 16) & 255) + hex2((argb >> 8) & 255) + hex2(argb & 255); }
+  function fmt(v) {
+    if (!isFinite(v)) return '0';
+    var a = Math.abs(v);
+    return String(+v.toFixed(a >= 100 ? 1 : a >= 10 ? 2 : 3));
+  }
+  function numberField(p, initial) {
+    var el = document.createElement('input');
+    el.className = 'num'; el.type = 'text'; el.value = fmt(initial); el.spellcheck = false;
+    el.setAttribute('aria-label', p.name);
+    var value = initial, drag = null;
+    var commit = function (v) { if (!isFinite(v)) return; value = v; el.value = fmt(v); setValue(p, v); };
+    el.addEventListener('pointerdown', function (e) {
+      if (document.activeElement === el) return;
+      e.preventDefault();
+      drag = { x: e.clientX, v: value, moved: false, unit: Math.max(Math.abs(value), 1) / 150 };
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var dx = e.clientX - drag.x;
+      if (!drag.moved && Math.abs(dx) < 3) return;
+      drag.moved = true;
+      commit(drag.v + dx * drag.unit * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1));
+    });
+    el.addEventListener('pointerup', function (e) {
+      if (!drag) return;
+      var moved = drag.moved; drag = null;
+      try { el.releasePointerCapture(e.pointerId); } catch (x) {}
+      if (!moved) { el.focus(); el.select(); }
+    });
+    el.addEventListener('click', function () { if (document.activeElement !== el) { el.focus(); el.select(); } });
+    el.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') { commit(parseFloat(el.value.replace(',', '.'))); el.blur(); }
+      else if (e.key === 'Escape') { el.value = fmt(value); el.blur(); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        commit(value + (e.key === 'ArrowUp' ? 1 : -1) * Math.max(Math.abs(value), 1) / 100 * (e.shiftKey ? 10 : 1));
+      }
+    });
+    el.addEventListener('blur', function () { var v = parseFloat(el.value.replace(',', '.')); if (isFinite(v) && v !== value) commit(v); else el.value = fmt(value); });
+    p.show = function (v) { value = v; el.value = fmt(v); };
+    return el;
+  }
+  function listProps() {
+    var box = $('props');
+    box.textContent = '';
+    st.props = [];
+    var v = st.vmi;
+    if (!v) { var none = document.createElement('div'); none.className = 'dim'; none.textContent = 'This artboard has no view model.'; box.appendChild(none); return; }
+    var count = { number: 0, boolean: 0, color: 0 };
+    (v.properties || []).forEach(function (d) {
+      var p = { name: d.name, type: d.type, slot: -1 };
+      if (!/^(number|boolean|color|enumType|trigger)$/.test(p.type)) return;
+      if (p.type in count) { p.slot = count[p.type] < SLOTS[p.type] ? count[p.type] : -1; count[p.type]++; }
+      st.props.push(p);
+      var a = accessor(p);
+      var row = document.createElement('div');
+      row.className = 'row' + (p.type in count && p.slot < 0 ? ' off' : '');
+      var slot = document.createElement('span');
+      slot.className = 'slot';
+      slot.textContent = p.slot >= 0 ? LETTER[p.type] + (p.slot + 1) : (p.type in count ? '—' : '');
+      slot.title = p.slot >= 0 ? 'Effect parameter ' + slot.textContent : (p.type in count ? 'The effect has no parameter left for this one: preview only' : 'Preview only');
+      var name = document.createElement('span');
+      name.className = 'name'; name.textContent = p.name; name.title = p.name;
+      row.appendChild(slot); row.appendChild(name);
+      var cur = (p.name in st.vals) ? st.vals[p.name] : (a && p.type !== 'trigger' ? a.value : undefined);
+      var input;
+      if (p.type === 'number') input = numberField(p, Number(cur) || 0);
+      else if (p.type === 'boolean') {
+        input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!cur;
+        input.addEventListener('change', function () { setValue(p, input.checked); });
+        p.show = function (x) { input.checked = !!x; };
+      } else if (p.type === 'color') {
+        input = document.createElement('input'); input.type = 'color'; input.value = colourHex(Number(cur) || 0);
+        var alpha = ((Number(cur) || 0) >>> 24) & 255;
+        input.addEventListener('input', function () { setValue(p, ((alpha << 24) | parseInt(input.value.substring(1), 16)) >>> 0); });
+        p.show = function (x) { alpha = (x >>> 24) & 255; input.value = colourHex(x); };
+      } else if (p.type === 'enumType') {
+        input = document.createElement('select');
+        ((a && a.values) || []).forEach(function (o) { var op = document.createElement('option'); op.textContent = o; input.appendChild(op); });
+        input.value = cur;
+        input.addEventListener('change', function () { setValue(p, input.value); });
+      } else {
+        input = document.createElement('button'); input.textContent = 'Fire';
+        input.addEventListener('click', function () { var t = accessor(p); if (t) t.trigger(); });
+      }
+      input.setAttribute('aria-label', p.name);
+      row.appendChild(input);
+      box.appendChild(row);
+    });
+  }
+
+  // ---- After Effects
+  function slotsOf(type) { return st.props.filter(function (p) { return p.type === type && p.slot >= 0; }).sort(function (a, b) { return a.slot - b.slot; }); }
+  function current(p) { if (p.name in st.vals) return st.vals[p.name]; var a = accessor(p); return a ? a.value : undefined; }
+  function send(quiet) {
+    if (!st.vmi) { status('Nothing to send', true); return; }
+    var only = quiet ? function (p) { return p.name in st.vals; } : function () { return true; };
+    var n = slotsOf('number').map(function (p) { return only(p) ? String(Number(current(p))) : ''; });
+    var b = slotsOf('boolean').map(function (p) { return only(p) ? (current(p) ? '1' : '0') : ''; });
+    var c = slotsOf('color').map(function (p) {
+      if (!only(p)) return '';
+      var x = Number(current(p)) >>> 0;
+      return [((x >> 16) & 255) / 255, ((x >> 8) & 255) / 255, (x & 255) / 255, ((x >>> 24) & 255) / 255].join('/');
+    });
+    host('rvlWrite("' + n.join(',') + '","' + b.join(',') + '","' + c.join(',') + '",' + ($('keys').checked ? 1 : 0) + ')', function (res) {
+      if (res.indexOf('ERR:') === 0) status(res.substring(4), true);
+      else status('Sent ' + res.substring(3));
+    });
+  }
+  var autoTimer = 0;
+  function scheduleAuto() {
+    if (!$('auto').checked || autoTimer) return;
+    autoTimer = setTimeout(function () { autoTimer = 0; send(true); }, 200);
+  }
+  function fromLayer() {
+    host('rvlRead()', function (res) {
+      if (res.indexOf('ERR:') === 0) { status(res.substring(4), true); return; }
+      var d;
+      try { d = JSON.parse(res); } catch (e) { status('Unreadable answer from After Effects', true); return; }
+      if (!d.path) { status('The effect on “' + d.layer + '” has no source yet', true); return; }
+      if (!/\.riv$/i.test(d.path)) { status('The source is a project folder: the panel reads .riv files only', true); return; }
+      var bytes = readFileBytes(d.path);
+      if (!bytes) { status('Cannot read ' + d.path, true); return; }
+      load(bytes, d.path.replace(/^.*[\/\\]/, ''), d.artboard);
+      // the effect's values become the starting values, once the properties are known
+      var wait = setInterval(function () {
+        if (!st.rive) return;
+        clearInterval(wait);
+        slotsOf('number').forEach(function (p) { var v = d.n[p.slot]; st.vals[p.name] = v; if (p.show) p.show(v); });
+        slotsOf('boolean').forEach(function (p) { var v = !!d.b[p.slot]; st.vals[p.name] = v; if (p.show) p.show(v); });
+        slotsOf('color').forEach(function (p) {
+          var q = d.c[p.slot];
+          var v = ((Math.round(q[3] * 255) << 24) | (Math.round(q[0] * 255) << 16) | (Math.round(q[1] * 255) << 8) | Math.round(q[2] * 255)) >>> 0;
+          st.vals[p.name] = v; if (p.show) p.show(v);
+        });
+        applyAll();
+        status('Loaded from “' + d.layer + '”');
+      }, 50);
+    });
+  }
+
+  // ---- wiring
+  $('play').addEventListener('click', function () {
+    if (!st.rive) return;
+    if (st.rive.isPlaying) { st.rive.pause(); this.textContent = 'Play'; } else { st.rive.play(); this.textContent = 'Pause'; }
+  });
+  $('restart').addEventListener('click', function () { if (st.bytes) start(); });
+  $('send').addEventListener('click', function () { send(false); });
+  $('fromLayer').addEventListener('click', fromLayer);
+  $('open').addEventListener('click', function () { $('pick').click(); });
+  $('pick').addEventListener('change', function () {
+    var f = this.files && this.files[0];
+    if (!f) return;
+    var rd = new FileReader();
+    rd.onload = function () { load(new Uint8Array(rd.result), f.name, 0); status(''); };
+    rd.readAsArrayBuffer(f);
+    this.value = '';
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === ' ' && !/^(INPUT|SELECT|BUTTON)$/.test(e.target.tagName)) { e.preventDefault(); $('play').click(); } });
+  window.addEventListener('resize', layoutCanvas);
+  if (!inCep) { $('fromLayer').disabled = true; $('fromLayer').title = 'Only inside After Effects'; }
+
+  wasmReady();
+  layoutCanvas();
+  requestAnimationFrame(tick);
+  // outside After Effects (development): ?file=url loads a .riv served beside the page
+  var q = /[?&]file=([^&]+)/.exec(location.search);
+  if (q) fetch(decodeURIComponent(q[1])).then(function (r) { return r.arrayBuffer(); }).then(function (b) { load(new Uint8Array(b), decodeURIComponent(q[1]).replace(/^.*\//, ''), 0); });
+  window.__rvl = st;   // for debugging
+})();

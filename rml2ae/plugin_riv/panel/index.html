@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rive Player Live</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <button id="fromLayer" title="Load the file and the values of the Rive Player effect on the selected layer">From layer</button>
+  <button id="open" title="Open a .riv file">Open…</button>
+  <span id="file" class="dim">no file</span>
+</header>
+<div id="stage"><canvas id="cv"></canvas><div id="msg" class="dim">Select a layer with Rive Player, then “From layer”.</div></div>
+<div id="transport">
+  <button id="play" title="Play / pause (space)">Pause</button>
+  <button id="restart" title="Restart from 0 with the current values">Restart</button>
+  <span id="clock">0.00 s</span>
+  <span id="fps" class="dim"></span>
+</div>
+<div id="props"></div>
+<footer>
+  <button id="send" class="primary" title="Write the values to the effect on the selected layer">Send to effect</button>
+  <label title="Add a keyframe at the composition's current time instead of a plain value"><input type="checkbox" id="keys"> as keyframes</label>
+  <label title="Send every change as it is made (After Effects renders each time: slower)"><input type="checkbox" id="auto"> auto</label>
+  <span id="status" class="dim"></span>
+</footer>
+<input type="file" id="pick" accept=".riv" hidden>
+<script src="lib/rive.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>

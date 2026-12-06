@@ -200,3 +200,27 @@ qu'ils ne se refont (5 à 6 s pour un point vers 20 s) : au bout de quelques bon
   normal, pas une attente.
 - Mesures hors AE : remontée de 22 s à 0 par bonds, 0,42 s par bond en moyenne ; 60 sauts au hasard sans pause 0,44 s
   en moyenne ; images identiques au rejeu direct sur 10 fichiers ; mémoire au pic 480 à 660 Mo.
+
+## Panneau « Rive Player Live » (06/12, 19 h 30)
+
+Constat après les points de reprise : le plugin plafonne, parce qu'AE demande des images à n'importe quel temps et
+qu'une simulation scriptée ne sait qu'avancer. Le panneau contourne le problème : il lit le `.riv` en continu, comme le
+viewer Rive, donc régler un paramètre y est toujours temps réel.
+- `panel/` : extension CEP (HTML + runtime web Rive `@rive-app/webgl2` 2.57.1 dans `panel/lib/`, non versionné sur
+  GitHub, récupéré par `panel/install.sh`). Menu Fenêtre > Extensions > Rive Player Live.
+- **From layer** : lit la source, l'artboard et les valeurs de l'effet Rive Player du calque sélectionné (sinon du
+  premier calque de la comp qui en a un) et les prend comme valeurs de départ. **Open…** : un `.riv` quelconque.
+- Champs numériques à la façon d'AE : glisser pour changer (Maj ×10, Alt ×0,1), clic pour saisir, flèches haut/bas.
+  Booléens, couleurs, enums et triggers gérés. La colonne de gauche donne le paramètre de l'effet (N1…N12, B1…B6,
+  C1…C4) ; « — » = propriété sans paramètre libre dans l'effet, réglable en preview seulement.
+- **Send to effect** : écrit les valeurs dans l'effet (une clé au temps courant si « as keyframes » est coché ou si
+  le paramètre a déjà des clés). « auto » envoie à chaque changement (AE rend à chaque fois : plus lent).
+- **Restart** : repart de 0 avec les valeurs en cours. Espace : lecture / pause.
+- `panel/jsx/host.jsx` : pont ExtendScript, jamais de dialogue, renvoie `ERR:…` ; les 22 emplacements du View Model
+  sont repérés comme les 22 derniers paramètres à valeur de l'effet, pas par index fixe.
+- Vérifié dans un navigateur sur `particules_vent.riv` : le runtime web exécute le script Luau, mêmes propriétés et
+  même ordre que le plugin, 25-27 i/s à densité 1 et 60 i/s à densité 0,25, valeurs gardées après Restart.
+- **Pas encore vérifié dans AE** : chargement du wasm dans le panneau, From layer et Send to effect.
+- Limites : le panneau montre le Rive seul, pas la comp ; pas de calage sur le temps d'AE (il faudrait sauter dans le
+  temps) ; un dossier projet Rive CLI ne se lit pas, seulement un `.riv` ; le rendu web peut différer un peu du
+  rendu du plugin.
