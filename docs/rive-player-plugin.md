@@ -65,8 +65,10 @@ replay; the cost is memory (two instances per checkpoint, at most a dozen checkp
 
 The effect answers After Effects, which asks for frames at any time in any order; a scripted simulation only runs
 forward, so a heavy script cannot be real time there. The **Rive Player Live** panel (`rml2ae/plugin_riv/panel`, a CEP
-extension using the Rive web runtime) plays the `.riv` continuously instead, so editing a view model value is always
-real time.
+extension) plays the `.riv` continuously instead, so editing a view model value is always real time. Inside After
+Effects the picture is shown by `rv_live`, a floating native window using the plugin's own renderer (the panel's
+embedded Chromium is too slow for heavy files); the panel keeps the controls and drives the window through two small
+files in the support folder. Opened in a browser, the panel renders with the Rive web runtime instead.
 
 - **From layer** loads the file, artboard and values of the Rive Player effect on the selected layer; **Open…** loads
   any `.riv`.
@@ -77,7 +79,9 @@ real time.
   or the parameter already has keyframes. **Restart** replays from 0 with the current values.
 - Install on macOS: `rml2ae/plugin_riv/panel/install.sh` (fetches the runtime with npm, copies the extension, turns
   on the CEP debug mode), restart After Effects, then Window > Extensions > Rive Player Live.
-- Checked in a browser only so far; loading inside After Effects and the two bridge buttons are untested. The panel
+- Run `build.sh` before `install.sh`: it builds `rv_live`, which the installer copies beside the plugin's log.
+- Checked outside After Effects only so far (a local server standing in for the host); launching the window and
+  the two bridge buttons are untested inside After Effects. macOS only. The panel
   shows the Rive file alone, not the composition, and reads `.riv` files, not project folders.
 
 ## Build and install

@@ -91,3 +91,12 @@ function rvlWrite(n, b, c, keys) {
         return "OK:" + count + " on " + hit.layer.name;
     } catch (e) { return "ERR:" + e.toString(); }
 }
+// Opens the native preview window (rv_live, installed beside the plugin's log). It exits by itself if one is open.
+function rvlLaunch() {
+    try {
+        var f = new File(Folder.userData.fsName + "/RivePlayer/rv_live");
+        if (!f.exists) return "ERR:The preview window is not installed (rv_live)";
+        system.callSystem('"' + f.fsName + '" > /dev/null 2>&1 &');
+        return "OK";
+    } catch (e) { return "ERR:" + e.toString(); }
+}

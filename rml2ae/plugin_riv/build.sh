@@ -17,7 +17,7 @@ XCODE_SDK=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/D
 mkdir -p "$BUILD"
 
 cmake -S "$HERE" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DAE_SDK="$AE_SDK" >/dev/null
-cmake --build "$BUILD" --target flagcheck RivePlayer rv_frame
+cmake --build "$BUILD" --target flagcheck RivePlayer rv_frame rv_live
 
 eval "$("$BUILD/flagcheck" | sed 's/^/export /; s/=/="/; s/$/"/')"
 PIPL_R="$BUILD/RivePlayerPiPL.r"

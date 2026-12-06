@@ -224,3 +224,23 @@ viewer Rive, donc régler un paramètre y est toujours temps réel.
 - Limites : le panneau montre le Rive seul, pas la comp ; pas de calage sur le temps d'AE (il faudrait sauter dans le
   temps) ; un dossier projet Rive CLI ne se lit pas, seulement un `.riv` ; le rendu web peut différer un peu du
   rendu du plugin.
+
+## Fenêtre native de preview `rv_live` (06/12, 19 h 15)
+
+Premier essai du panneau dans AE : saccadé. Le Chromium d'AE (CEP 12 = Chrome 99) fait tourner WebGL par un vieux
+chemin OpenGL, son processus graphique saturait (80 à 130 % d'un cœur) alors que le script n'en prenait que 30 à 40 %.
+- `tools/rv_live.mm` (macOS) : fenêtre flottante qui lit le `.riv` en continu avec le moteur du plugin (`rvcore`),
+  sans jamais sauter dans le temps. Installée dans `~/Library/Application Support/RivePlayer/rv_live` par
+  `panel/install.sh`, construite par `build.sh`.
+- Dans AE, le panneau ne dessine plus rien : il garde les curseurs, From layer et Send to effect, et pilote la
+  fenêtre par deux fichiers du dossier de support. `live.tsv` (écrit par le panneau) : fichier, artboard, lecture,
+  compteur de redémarrage, résolution, valeurs. `live-state.tsv` (écrit par la fenêtre) : propriétés du View Model,
+  débit d'images, temps, erreur.
+- La fenêtre est lancée par `rvlLaunch()` (ExtendScript, `system.callSystem`), une seule à la fois (verrou), et se
+  ferme quand le panneau se ferme ou ne donne plus signe de vie pendant 20 s.
+- Hors AE (page ouverte dans un navigateur), le panneau garde le rendu par le runtime web.
+- Mesuré hors AE sur `particules_vent.riv`, AE tournant à côté : 32 i/s à densité 1 (pleine ou demi-résolution),
+  52 i/s à densité 0,5, 56 i/s à densité 0,25. Banc d'essai : serveur local qui imite les objets CEP, From layer →
+  fenêtre ouverte, valeurs reprises, modification d'un champ appliquée, chaîne envoyée à `rvlWrite` correcte.
+- **Pas encore vérifié dans AE** : `rvlLaunch` (lancement depuis ExtendScript), `rvlRead`, `rvlWrite`.
+- Enums et triggers : seulement dans le rendu web ; la fenêtre native prend nombres, booléens et couleurs.

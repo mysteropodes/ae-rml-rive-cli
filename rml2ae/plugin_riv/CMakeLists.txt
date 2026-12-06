@@ -105,6 +105,13 @@ endif()
 add_executable(rv_frame tools/rv_frame.cpp)
 target_link_libraries(rv_frame PRIVATE rvcore)
 
+# the live preview window driven by the Rive Player Live panel (macOS)
+if(APPLE)
+    add_executable(rv_live tools/rv_live.mm)
+    set_source_files_properties(tools/rv_live.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    target_link_libraries(rv_live PRIVATE rvcore "-framework Cocoa" "-framework QuartzCore")
+endif()
+
 if(RV_CORE_ONLY)
     return()
 endif()
