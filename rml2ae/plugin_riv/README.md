@@ -251,3 +251,12 @@ et cible étroite). Remplacé par un vrai curseur par nombre, plus le champ. L'�
 valeur par défaut (0 à 1 pour les petites valeurs, 0 à deux fois le défaut sinon, -10 à 10 pour un défaut nul) et
 s'élargit quand on saisit ou glisse au-delà. Glisser sur le nom ou le champ : toute l'étendue en 300 px, Maj ×10,
 Alt ou Cmd ×0,1. Double-clic sur le curseur : retour à la valeur par défaut.
+
+## Paquet d'installation macOS (06/12, 19 h 30)
+
+`./build.sh dist` assemble `RivePlayer-macos-arm64.zip` : `RivePlayer.plugin`, `panel/` (avec le runtime web),
+`rv_live`, `install.command` (source : `tools/install_macos.command`) et `README.txt` (`tools/dist_readme.txt`).
+L'installateur refuse de tourner si AE est ouvert, installe le panneau et `rv_live` pour l'utilisateur, copie l'effet
+dans chaque dossier Plug-Ins d'After Effects inscriptible (sinon dit où le copier), active le mode debug CEP et retire
+la quarantaine des fichiers qu'il installe (paquet non signé Developer ID). Essayé dans un dossier jetable, pas sur
+une machine vierge. Si `rv_live` manque (ou sous Windows), le panneau dessine lui-même avec le runtime web.

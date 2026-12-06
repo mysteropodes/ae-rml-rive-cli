@@ -67,7 +67,19 @@
     var now = Date.now();
     if (now - nat.launched < 3000) return;
     nat.launched = now;
-    host('rvlLaunch()', function (res) { if (res.indexOf('ERR:') === 0) status(res.substring(4), true); });
+    host('rvlLaunch()', function (res) {
+      if (res.indexOf('ERR:') !== 0) return;
+      // no native window on this machine (not installed, or Windows): draw in the panel with the web runtime
+      var path = nat.path, pending = nat.pending;
+      nat.on = false; nat.path = ''; nat.pending = null;
+      cv.style.display = ''; stage.style.minHeight = '';
+      wasmReady(); layoutCanvas(); requestAnimationFrame(tick);
+      var bytes = readFileBytes(path);
+      if (!bytes) { status('Cannot read ' + path, true); return; }
+      load(bytes, path.replace(/^.*[\/\\]/, ''), st.artboardIndex);
+      if (pending) var wait = setInterval(function () { if (!st.rive) return; clearInterval(wait); pending(); }, 50);
+      status('Preview window not installed: drawing in the panel');
+    });
   }
   function natLoad(path, artboardIndex) {
     nat.path = path; nat.listed = ''; nat.playing = true; nat.restart++;
@@ -468,8 +480,8 @@
     // controls only: the picture is in the native window
     cv.style.display = 'none';
     stage.style.minHeight = '44px';
-    setInterval(natPoll, 300);
-    setInterval(function () { if (nat.path) natWrite(); }, 4000);   // heartbeat: the window closes itself without it
+    setInterval(function () { if (nat.on) natPoll(); }, 300);
+    setInterval(function () { if (nat.on && nat.path) natWrite(); }, 4000);   // heartbeat: the window closes itself without it
     window.addEventListener('beforeunload', function () { nat.quit++; try { natWriteNow(); } catch (e) {} });
   } else {
     wasmReady();

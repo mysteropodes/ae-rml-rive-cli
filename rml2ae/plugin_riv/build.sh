@@ -47,6 +47,20 @@ if [[ "${1:-}" == "install" ]]; then
     mkdir -p "$AE_PLUG" && rsync -a --delete "$PLUGIN/" "$AE_PLUG/" && echo "installed: $AE_PLUG"
 fi
 if [[ "${1:-}" == "dist" ]]; then
-    ( cd "$BUILD" && rm -f RivePlayer-macos-arm64.zip && ditto -c -k --keepParent RivePlayer.plugin RivePlayer-macos-arm64.zip )
+    # one folder: the effect, the Live panel with its web runtime, the preview window, an installer
+    PKG="$BUILD/dist/RivePlayer-macos-arm64"
+    rm -rf "$BUILD/dist" && mkdir -p "$PKG/panel"
+    if [[ ! -f "$HERE/panel/lib/rive.wasm" ]]; then
+        TMP="$(mktemp -d)"
+        ( cd "$TMP" && npm pack @rive-app/webgl2@2.57.1 --silent >/dev/null && tar xzf rive-app-webgl2-*.tgz )
+        mkdir -p "$HERE/panel/lib" && cp "$TMP/package/rive.js" "$TMP/package/rive.wasm" "$HERE/panel/lib/"
+    fi
+    cp -R "$PLUGIN" "$PKG/RivePlayer.plugin"
+    cp -R "$HERE/panel/CSXS" "$HERE/panel/jsx" "$HERE/panel/lib" "$HERE/panel/index.html" "$HERE/panel/panel.js" "$HERE/panel/style.css" "$PKG/panel/"
+    cp "$BUILD/rv_live" "$PKG/rv_live"
+    cp "$HERE/tools/install_macos.command" "$PKG/install.command" && chmod +x "$PKG/install.command"
+    cp "$HERE/tools/dist_readme.txt" "$PKG/README.txt"
+    find "$PKG" -name "._*" -delete
+    ( cd "$BUILD/dist" && rm -f ../RivePlayer-macos-arm64.zip && ditto -c -k --norsrc --keepParent RivePlayer-macos-arm64 ../RivePlayer-macos-arm64.zip )
     echo "zip: $BUILD/RivePlayer-macos-arm64.zip"
 fi

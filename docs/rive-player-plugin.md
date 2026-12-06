@@ -77,14 +77,19 @@ files in the support folder. Opened in a browser, the panel renders with the Riv
   for, editable in the preview only.
 - **Send to effect** writes the values to the effect, as keyframes at the current time when "as keyframes" is ticked
   or the parameter already has keyframes. **Restart** replays from 0 with the current values.
-- Install on macOS: `rml2ae/plugin_riv/panel/install.sh` (fetches the runtime with npm, copies the extension, turns
-  on the CEP debug mode), restart After Effects, then Window > Extensions > Rive Player Live.
+- Install on macOS: the release package's `install.command` installs the effect, the panel and the preview window
+  (After Effects closed). From source: `build.sh`, then `rml2ae/plugin_riv/panel/install.sh`. Then Window >
+  Extensions > Rive Player Live.
+- Without `rv_live` (not installed, or on Windows) the panel draws the file itself with the Rive web runtime, which
+  is slower inside After Effects.
 - Run `build.sh` before `install.sh`: it builds `rv_live`, which the installer copies beside the plugin's log.
-- Checked outside After Effects only so far (a local server standing in for the host); launching the window and
-  the two bridge buttons are untested inside After Effects. macOS only. The panel
+- Used in After Effects 26 on macOS (Apple Silicon). The preview window is macOS only. The panel
   shows the Rive file alone, not the composition, and reads `.riv` files, not project folders.
 
 ## Build and install
+
+Prebuilt macOS (Apple Silicon) package: see the repository's releases. Unzip, quit After Effects, run
+`install.command`. `./build.sh dist` rebuilds that package.
 
 Requirements: Xcode with its **Metal Toolchain** component (`xcodebuild -downloadComponent MetalToolchain`), CMake,
 Ninja, and the free **Adobe After Effects SDK** unzipped in `~/.cache/ae-plugin-deps/AfterEffectsSDK`.
