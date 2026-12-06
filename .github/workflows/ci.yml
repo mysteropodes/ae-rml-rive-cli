@@ -284,6 +284,9 @@ jobs:
           ae2rml examples/demo.aep out/demo
           if ($LASTEXITCODE -ne 0) { exit 1 }
           New-Item -ItemType Directory -Force -Path out/frames | Out-Null
+          # the demo asks for Montserrat, which the runner does not have: any TTF stands in for the test
+          New-Item -ItemType Directory -Force -Path out/demo/assets | Out-Null
+          if (-not (Test-Path out/demo/assets/Montserrat-Bold.ttf)) { Copy-Item "$env:WINDIR\Fonts\arialbd.ttf" out/demo/assets/Montserrat-Bold.ttf }
           & "$env:LOCALAPPDATA\ae-plugin-deps\build-RivePlayer-core\rv_frame.exe" out/demo --artboards --props -t 0.5 -t 1 -s 640x360 -o out/frames/cli
           $code = $LASTEXITCODE
           Get-Content "$env:APPDATA\RivePlayer\riveplayer.log" -ErrorAction SilentlyContinue
