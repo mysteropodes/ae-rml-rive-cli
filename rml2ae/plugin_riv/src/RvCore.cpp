@@ -642,7 +642,11 @@ private:
                 if (name == "build" || name == "render") continue;
                 // a link when the system allows it (Windows needs a privilege for it), else a copy
                 std::error_code linkErr;
+#ifdef _WIN32
+                linkErr = std::make_error_code(std::errc::operation_not_supported);  // Windows: always copy (the CLI does not follow the link)
+#else
                 fs::create_directory_symlink(e.path(), upath(d + "/" + name), linkErr);
+#endif
                 if (linkErr) fs::copy(e.path(), upath(d + "/" + name), fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
             } else if (e.path().extension() == ".rml") {
                 std::ifstream in(e.path(), std::ios::binary);
