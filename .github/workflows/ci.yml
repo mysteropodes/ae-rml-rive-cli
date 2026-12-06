@@ -287,7 +287,17 @@ jobs:
           & "$env:LOCALAPPDATA\ae-plugin-deps\build-RivePlayer-core\rv_frame.exe" out/demo --artboards --props -t 0.5 -t 1 -s 640x360 -o out/frames/cli
           $code = $LASTEXITCODE
           Get-Content "$env:APPDATA\RivePlayer\riveplayer.log" -ErrorAction SilentlyContinue
-          if ($code -ne 0) { exit 1 }
+          if ($code -ne 0) {
+            Write-Host "--- diagnostics ---"
+            Get-ChildItem -Recurse "$env:LOCALAPPDATA\RivePlayer" -ErrorAction SilentlyContinue | Select-Object -First 60 FullName, Length | Format-Table -AutoSize | Out-String -Width 250
+            Get-ChildItem -Recurse "$env:LOCALAPPDATA\RivePlayer\Cache" -Include *.log,*.txt,*.err -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "== $($_.FullName)"; Get-Content $_.FullName -TotalCount 60 }
+            Get-Content "$env:APPDATA\RivePlayer\*.log" -ErrorAction SilentlyContinue
+            $rive = Get-Command rive -ErrorAction SilentlyContinue
+            Write-Host "rive on PATH: $($rive.Source)"
+            & "$env:USERPROFILE\.rive\bin\rive.exe" --version 2>&1
+            & "$env:USERPROFILE\.rive\bin\rive.exe" out/demo --commands --quiet 2>&1 | Select-Object -First 40
+            exit 1
+          }
       # 2. rive-runtime (clang + ninja, about half an hour), kept between runs
       - name: rive-runtime libraries (cache)
         id: runtime-cache
