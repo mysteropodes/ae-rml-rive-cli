@@ -145,3 +145,22 @@ arrière rejouait le fichier depuis 0 (3 s par image), ce qui bloquait l'interfa
 - Le rejeu s'interrompt dès qu'AE signale une action de l'utilisateur (`PF_ABORT`) ; l'avance déjà faite est gardée.
 - Le journal note chaque rendu de plus de 100 ms et chaque rejeu depuis 0.
 - `rv_frame --step 0.04` (pas d'image de l'hôte), `--edit chemin=valeur` et `--live` rejouent ces cas hors AE.
+
+## Instance préparée en arrière-plan (06/12, fin de journée)
+
+Reste de latence mesuré dans AE après le correctif précédent : chaque rejeu depuis 0 commençait par l'init du script
+(`particules_vent` : 4 s de préchauffage simulés, environ 1,9 s, non interruptible). Profil d'une image en lecture
+continue : interpréteur Luau ≈ 40 %, envoi GPU + relecture ≈ 30 %, dessin du script ≈ 20 %, rejeu enregistré ≈ 10 % ;
+recompiler l'interpréteur en `-O3` au lieu de `-Os` n'apporte rien (essai annulé).
+- `RvRiveSource.inl` garde une instance neuve prête d'avance, fabriquée par un fil d'arrière-plan : il réimporte le
+  fichier dans une session d'enregistrement sans contexte de rendu lié (rien ne peut toucher le GPU), puis le contexte
+  est lié quand un rendu adopte l'instance (liaison tardive prévue par rive-runtime). Dès qu'une instance est
+  consommée, la suivante se prépare.
+- Réservé aux fichiers dont les scripts n'utilisent ni canevas ni passe GPU (détecté au premier dessin, noté au
+  journal) ; les autres gardent le chemin synchrone.
+- Mesures hors AE sur `particules_vent.riv` : rejeu depuis 0 jusqu'à 3 s = 0,6 s au lieu de 2,2 s, et ce qui reste
+  (l'avance de la simulation) s'interrompt. Images identiques au chemin direct sur 10 fichiers (particules, globe de
+  production, juice, ball_test, scripts, canvas_game, shaders) ; 40 retours en arrière enchaînés sans erreur.
+- `rv_frame --pause s` (repos entre deux rendus, le temps que l'instance se prépare) et `--no-png`.
+- Non fait : compilation native du Luau (gain estimé ≈ 20 % en lecture, mais il faut modifier rive-runtime et
+  exécuter du code généré dans le processus d'AE).

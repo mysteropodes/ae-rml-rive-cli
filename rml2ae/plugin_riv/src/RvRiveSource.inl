@@ -30,8 +30,11 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <atomic>
+#include <condition_variable>
 #include <map>
 #include <mutex>
+#include <thread>
 
 namespace rv {
 
@@ -137,6 +140,12 @@ const double kStep = 1.0 / 60.0;   // the viewer's step: scripts and state machi
 // One playing instance of the file. A file keeps a few of them: two layers reading the same .riv at different times
 // (or with different values) each keep their own, so neither is replayed from 0 at every frame.
 struct Player {
+    // Only for an instance prepared in the background (see RivSource::worker): its own import of the file, with its
+    // own recording session and replayer, so preparing it shares nothing with the instances being played. Declared
+    // first: destroyed last.
+    std::unique_ptr<rive::cmd::DeferredSession> session;
+    std::unique_ptr<rive::cmd::DeferredReplayer> replayer;
+    rive::rcp<rive::File> file;
     std::unique_ptr<rive::ArtboardInstance> artboard;
     std::unique_ptr<rive::Scene> scene;
     rive::rcp<rive::ViewModelInstance> vmi;
@@ -153,7 +162,9 @@ class RivSource : public Source {
 public:
     explicit RivSource(std::string path) : path_(std::move(path)) {}
     ~RivSource() override {
+        stopWorker();
         std::lock_guard<std::mutex> lk(g_gpuMutex);
+        spare_.reset();
         players_.clear();
         file_ = nullptr;
         replayer_.reset();
@@ -234,6 +245,12 @@ public:
             c.use = ++useClock_;
             if (!draw(*pl, w, h, alpha, c.frame, err)) return false;
             keep(std::move(c));
+            if (hints && hints->cancel && hints->cancel()) {
+                pl->lastUse = ++useClock_;
+                hints->cancelled = true;
+                err = "cancelled";
+                return false;
+            }
         }
         pl->lastUse = ++useClock_;
         return draw(*pl, w, h, alpha, out, err);
@@ -261,24 +278,34 @@ private:
             w_ = w; h_ = h;
         }
         // The frame is recorded (2D + script canvases + script GPU passes), then replayed on the real context.
+        rive::cmd::DeferredSession& session = pl.session ? *pl.session : *session_;
+        rive::cmd::DeferredReplayer& replayer = pl.replayer ? *pl.replayer : *replayer_;
         Sink sink(gpu::target(surface_), w, h, alpha ? 0x00000000 : 0xFF1D1D1D);
-        session_->oreContext().setTarget(rive::ore::Context::TargetDesc::color8((uint32_t)w, (uint32_t)h, false));
-        session_->recordOreReplayMarker();
+        session.oreContext().setTarget(rive::ore::Context::TargetDesc::color8((uint32_t)w, (uint32_t)h, false));
+        session.recordOreReplayMarker();
         {
-            auto renderer = session_->makeScreenRenderer();
+            auto renderer = session.makeScreenRenderer();
             renderer->save();
             renderer->align(rive::Fit::contain, rive::Alignment::center, rive::AABB(0, 0, (float)w, (float)h), pl.artboard->bounds());
             pl.artboard->drawInternal(renderer.get());
             renderer->restore();
         }
-        replayer_->replayFrame(*session_, sink);
-        session_->resetFrame();
+        // a script that draws through a canvas or a GPU pass: no instance prepared in the background for this file
+        if (session.replaysOre() || !session.canvases().images().empty()) {
+            if (plain_) logLine(path_ + ": script canvas or GPU pass, instances are not prepared in the background");
+            plain_ = false;
+            std::lock_guard<std::mutex> lk(wm_);
+            wantSpare_ = false;
+        }
+        replayer.replayFrame(session, sink);
+        session.resetFrame();
         if (!sink.screenOpen()) sink.beginScreenFrame(0);   // nothing drawn: still clear the target
         out.width = w;
         out.height = h;
         out.rgba.resize((size_t)w * h * 4);
         // flushes the open frame into the layer's texture and reads it back: premultiplied RGBA8, top row first
         if (!gpu::flushAndRead(surface_, ++g_frameNumber, out.rgba.data())) { err = "the frame could not be read back from the GPU"; return false; }
+        if (!drawnOnce_) { drawnOnce_ = true; askSpare(pl.index); }
         return true;
     }
     bool ensureFile(std::string& err) {
@@ -293,13 +320,25 @@ private:
         std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         players_.clear();
         kept_.clear();
+        std::unique_ptr<Player> stale;
+        {
+            std::lock_guard<std::mutex> lk(wm_);
+            stale = std::move(spare_);
+            ++gen_;
+            bytes_.reset();
+            wantSpare_ = false;
+        }
+        stale.reset();
+        plain_ = true;
+        drawnOnce_ = false;
         file_ = nullptr;
         replayer_.reset();
         session_.reset();
         auto* ore = gpu::context()->getOreContext();
         if (!ore) { err = "the Rive renderer has no script GPU context"; return false; }
         // importing through the session makes the file's resources recordable (script canvases need it)
-        session_ = std::make_unique<rive::cmd::DeferredSession>(rive::ore::ReplayCaps::from(*ore));
+        const rive::ore::ReplayCaps caps = rive::ore::ReplayCaps::from(*ore);
+        session_ = std::make_unique<rive::cmd::DeferredSession>(caps);
         session_->bindRenderContext(gpu::context());
         replayer_ = std::make_unique<rive::cmd::DeferredReplayer>();
         rive::ImportResult res = rive::ImportResult::success;
@@ -308,6 +347,11 @@ private:
         if (!file_) { err = "not a readable .riv (import result " + std::to_string((int)res) + "): " + path_; return false; }
         mtime_ = mtime;
         size_ = size;
+        {
+            std::lock_guard<std::mutex> lk(wm_);
+            caps_ = caps;
+            bytes_ = std::make_shared<const std::vector<uint8_t>>(bytes);
+        }
         artboards_.clear();
         for (size_t i = 0; i < file_->artboardCount(); ++i) artboards_.push_back(file_->artboardNameAt(i));
         props_.clear();
@@ -349,23 +393,85 @@ private:
             out.push_back(p);
         }
     }
-    std::unique_ptr<Player> instantiate(int artboard, std::string& err) {
-        auto p = std::make_unique<Player>();
+    static std::unique_ptr<Player> instantiateFrom(rive::File* file, int artboard, const std::string& path, std::string& err,
+                                                   std::unique_ptr<Player> p = nullptr) {
+        if (!p) p = std::make_unique<Player>();
         p->index = artboard;
-        if (artboard > (int)file_->artboardCount()) {
-            err = "artboard " + std::to_string(artboard) + ": the file has " + std::to_string(file_->artboardCount());
+        if (artboard > (int)file->artboardCount()) {
+            err = "artboard " + std::to_string(artboard) + ": the file has " + std::to_string(file->artboardCount());
             return nullptr;
         }
-        p->artboard = artboard > 0 ? file_->artboardAt((size_t)artboard - 1) : file_->artboardDefault();
-        if (!p->artboard) { err = "no artboard in " + path_; return nullptr; }
+        p->artboard = artboard > 0 ? file->artboardAt((size_t)artboard - 1) : file->artboardDefault();
+        if (!p->artboard) { err = "no artboard in " + path; return nullptr; }
         p->scene = p->artboard->defaultScene();
-        if (!p->scene) { err = "nothing to play in " + path_; return nullptr; }
-        p->vmi = file_->createDefaultViewModelInstance(p->artboard.get());
+        if (!p->scene) { err = "nothing to play in " + path; return nullptr; }
+        p->vmi = file->createDefaultViewModelInstance(p->artboard.get());
         if (p->vmi) {
             p->scene->bindViewModelInstance(p->vmi);
             p->vm = rive::make_rcp<rive::ViewModelInstanceRuntime>(p->vmi);
         }
         return p;
+    }
+    std::unique_ptr<Player> instantiate(int artboard, std::string& err) { return instantiateFrom(file_.get(), artboard, path_, err); }
+
+    // ---- instances prepared ahead, off the render thread
+    // A script can spend seconds in its init (a simulation warming up), and that cannot be interrupted: done on the
+    // render thread it freezes the host each time a replay from 0 is needed. So one fresh instance is kept ready by
+    // this thread. It imports the file again through a session with no render context bound: nothing in it can reach
+    // the GPU, so it runs beside the renders; the context is bound when a render adopts the instance (rive-runtime's
+    // late binding). Only for files whose scripts use no canvas and no GPU pass (plain_): the others keep the
+    // synchronous path.
+    void worker() {
+        for (;;) {
+            std::shared_ptr<const std::vector<uint8_t>> bytes;
+            int artboard = 0;
+            uint64_t gen = 0;
+            rive::ore::ReplayCaps caps;
+            {
+                std::unique_lock<std::mutex> lk(wm_);
+                wcv_.wait(lk, [&] { return stop_ || (wantSpare_ && !spare_ && bytes_); });
+                if (stop_) return;
+                bytes = bytes_; artboard = spareArtboard_; gen = gen_; caps = caps_;
+            }
+            gpu::Scope scope;
+            auto p = std::make_unique<Player>();
+            std::string err;
+            p->session = std::make_unique<rive::cmd::DeferredSession>(caps);
+            p->replayer = std::make_unique<rive::cmd::DeferredReplayer>();
+            rive::ImportResult res = rive::ImportResult::success;
+            auto loader = rive::make_rcp<rive::RelativeLocalAssetLoader>(path_);
+            p->file = rive::File::import(*bytes, p->session.get(), &res, loader);
+            if (p->file) p = instantiateFrom(p->file.get(), artboard, path_, err, std::move(p));
+            const bool ok = p && p->file;
+            std::unique_lock<std::mutex> lk(wm_);
+            if (ok && gen == gen_ && !stop_) spare_ = std::move(p);
+            else { wantSpare_ = false; lk.unlock(); p.reset(); }   // a failure is not retried in a loop; never bound: no GPU object to free
+        }
+    }
+    void askSpare(int artboard) {
+        if (!plain_) return;
+        {
+            std::lock_guard<std::mutex> lk(wm_);
+            if (spare_ && spare_->index != artboard) return;   // one at a time: the one in stock goes first
+            spareArtboard_ = artboard;
+            wantSpare_ = true;
+            if (!worker_.joinable()) worker_ = std::thread([this] { worker(); });
+        }
+        wcv_.notify_all();
+    }
+    std::unique_ptr<Player> takeSpare(int artboard) {
+        std::unique_ptr<Player> p;
+        {
+            std::lock_guard<std::mutex> lk(wm_);
+            if (spare_ && spare_->index == artboard) p = std::move(spare_);
+        }
+        if (p) p->session->bindRenderContext(gpu::context());
+        return p;
+    }
+    void stopWorker() {
+        { std::lock_guard<std::mutex> lk(wm_); stop_ = true; }
+        wcv_.notify_all();
+        if (worker_.joinable()) worker_.join();
     }
     static bool sameValues(const Player& p, const std::vector<Value>& values) {
         if (!p.advancedOnce) return true;   // untouched: anyone's
@@ -376,22 +482,35 @@ private:
     // The instance that reaches `t` with the least work. State machines and scripts only run forward, so going back
     // means a fresh instance replayed from 0.
     Player* pick(int artboard, double t, const std::vector<Value>& values, std::string& err, bool live) {
-        Player *same = nullptr, *other = nullptr;   // the latest not past t: with these values / with other values
+        // the latest not past t: with these values / with other values / never played yet
+        Player *same = nullptr, *other = nullptr, *untouched = nullptr;
         for (auto& p : players_) {
             if (p->index != artboard || p->time > t + 1e-6) continue;
+            if (!p->advancedOnce) { untouched = p.get(); continue; }
             Player*& slot = sameValues(*p, values) ? same : other;
             if (!slot || p->time > slot->time) slot = p.get();
         }
         if (same) return same;
         // live edit: the values changed, not the time: keep going from the state already reached
         if (live && other) return other;
+        if (untouched) {
+            char b[160];
+            snprintf(b, sizeof b, "instance replayed from 0 to %.3f s (%s, the one made when the file opened)", t, live ? "live edit on" : "live edit off");
+            logLine(b);
+            askSpare(artboard);
+            return untouched;
+        }
         // an instance with other values is another layer's: leave it alone while there is room for a new one
         if (other && players_.size() >= kMaxPlayers) return other;
-        auto fresh = instantiate(artboard, err);
+        auto fresh = takeSpare(artboard);
+        const bool ahead = fresh != nullptr;
+        if (!fresh) fresh = instantiate(artboard, err);
         if (!fresh) return nullptr;
+        askSpare(artboard);   // the next one gets ready while this one plays
         {
-            char b[160];
-            snprintf(b, sizeof b, "new instance replayed from 0 to %.3f s (%s, %zu kept)", t, live ? "live edit on" : "live edit off", players_.size());
+            char b[200];
+            snprintf(b, sizeof b, "new instance replayed from 0 to %.3f s (%s, %s, %zu kept)", t, live ? "live edit on" : "live edit off",
+                     ahead ? "prepared ahead" : "created now", players_.size());
             logLine(b);
         }
         if (players_.size() >= kMaxPlayers) {
@@ -432,6 +551,17 @@ private:
     std::vector<std::string> artboards_;
     int w_ = 0, h_ = 0;
     gpu::Surface* surface_ = nullptr;
+    // the instance prepared ahead (see worker); wm_ guards everything below
+    std::mutex wm_;
+    std::condition_variable wcv_;
+    std::thread worker_;
+    std::unique_ptr<Player> spare_;
+    std::shared_ptr<const std::vector<uint8_t>> bytes_;
+    rive::ore::ReplayCaps caps_;
+    uint64_t gen_ = 0;
+    int spareArtboard_ = 0;
+    bool wantSpare_ = false, stop_ = false;
+    bool plain_ = true, drawnOnce_ = false;   // render thread only
 };
 
 }  // namespace
