@@ -1,12 +1,136 @@
-# Rive Player (After Effects plugin)
+# Rive Player — plugin After Effects (prototype, 05/12/2026)
 
-An After Effects effect that plays a Rive file inside a layer, with the playback time and the view model properties as
-keyable parameters. Documentation: [docs/rive-player-plugin.md](../../docs/rive-player-plugin.md).
+Effet SmartFX « Rive » › « Rive Player » (match name `RIVE RivePlayer`) : rend un fichier Rive dans le calque, avec le
+temps et les propriétés du ViewModel en paramètres à clés. But : retimer une animation Rive dans AE sans re-rendre de
+séquence PNG.
+
+**État : installé dans `~/AE-Dev-Plugins/` (lié depuis `Plug-Ins/RiveDev` d'AE 2026) et testé dans After Effects 26
+le 05/12** — projet vide, 5 captures `saveFrameToPng` :
+- `coloso_bf.riv`, Layer time décoché, clés Time 0 s→0, 2 s→4, 4 s→1 : les images de la comp à 1 s et 3 s sont
+  identiques au pixel près (différence moyenne 0) à `rv_frame -t 2` et `-t 2.5` ;
+- clé sur N3 (`vignette`) 0,35 → 1 : la vignette s'assombrit dans le calque ;
+- deux calques sur `blob_bounce.riv` (dont un décalé de 3 s et réduit à 40 %) : chacun joue à son temps.
+
+- `samples/globe.riv` (globe RATP publié), clés Time 0→0, 2 s→4, 6 s→5 : comp à 1 s, 2 s et 1,52 s identiques au
+  pixel près à `rv_frame -t 2`, `-t 4`, `-t 3.04` (3 captures de plus, même jour).
+
+Non vérifié dans AE : la transparence sur un fichier à fond vide, le bouton « Load… » (boîte de fichier, manuel),
+les projets 16/32 bpc, la lecture d'un dossier projet CLI. Source par script : écrire `id<TAB>chemin` dans
+`sources.tsv` puis `effet.property(1).setValue(id)`.
+
+## Ajouts du 05/12 au soir (0.1.1) — PAS encore installés dans AE
+
+- **Choix de l'artboard** (paramètre 3). Vérifié hors AE avec `rv_frame` : `--artboards` liste les 22 artboards de
+  `mdarthur_social.riv`, `-a 1` donne la même image que le défaut, `-a 3` une autre, `-a 99` une erreur propre ; en
+  dossier projet (`coloso_bf`, Main / Film) le CLI est relancé avec `--artboard=<nom>`. Les valeurs par défaut du
+  ViewModel de l'artboard choisi vont dans N/B/C. Pas testé dans AE (demande AE fermé pour installer).
+- **Lecteur `.riv` scindé** : `src/RvRiveSource.inl` (commun) + `src/RvRive.mm` (Metal) + `src/RvRive_d3d11.cpp`
+  (Direct3D 11). Après la scission, images identiques au bit près sur macOS (mêmes md5 qu'avant).
+- **Portage Windows** : `RvCore.cpp` (processus CLI par CreateProcess, chemins UTF-16, `%APPDATA%\RivePlayer`),
+  `RvImage_win.cpp` (PNG par WIC), `RvDialog_win.cpp`, `build.ps1`, `pipl_win.cmake`, job CI
+  `rive-player-windows`. **Jamais chargé dans AE Windows** ; le `.aex` lui-même n'est pas compilé en CI (le SDK AE
+  n'y est pas), seuls le cœur, le runtime et `rv_frame.exe` le sont.
+
+## Ce qu'il lit
+
+| source choisie | lecteur | vitesse (1920×1080, M4 Max) |
+|---|---|---|
+| un **`.riv`** (export de l'éditeur, `rive --publish`, `build/*.riv`) | rive-runtime + Rive Renderer sur Metal, dans le plugin | 1–20 ms par image, vrai alpha |
+| un **dossier projet Rive CLI** (`rive.yaml`), sources non publiées | le `rive` CLI en flux de commandes | 300–500 ms par image avec alpha |
+
+Le lecteur direct joue le Luau (signé ou non : runtime compilé avec `--with_rive_tools`), le texte, les layouts, les
+canvas de script (post-effets), les shaders WGSL des scripts et l'API audio (muette : aucun son ne sort d'AE). Pour
+qu'un projet CLI soit fluide dans AE : le publier (`rive <projet> --publish=local`, compté sur un Workspace) et
+choisir le `.riv`. Le dossier projet reste utile tant qu'on modifie les sources (lien vivant, sans publier).
+
+## Ce qui existe déjà ailleurs (recherche du 05/12)
+
+- Aucun effet AE / Premiere / OFX ne rend un `.riv` dans un calque. « Riv Player » (zimoby, Gumroad, extension ZXP)
+  n'est qu'un panneau d'aperçu interactif : rien dans la comp, rien à clés.
+- `rive-app/rive-runtime` (MIT) : runtime C++ + Rive Renderer. Un build normal n'exécute que les scripts **signés** ;
+  un build `--with_rive_tools` accepte les non signés.
+- `medcelerate/TDRive` : plugin TouchDesigner qui fait la même chose (rive-runtime + renderer Metal/D3D11).
+
+## Architecture
+
+- `src/RvCore.{h,cpp}` — `rv::Source::frame(temps, valeurs, largeur, hauteur, alpha)` → RGBA8 prémultiplié. Sans SDK
+  AE. `Source::open` aiguille : chemin en `.riv` → lecteur direct, dossier / `rive.yaml` → flux CLI.
+- `src/RvRive.mm` — **lecteur direct**. Un device Metal + un `RenderContext` pour le processus. Le fichier est importé
+  à travers une `DeferredSession` : chaque image est enregistrée (2D, canvas de script, passes GPU des scripts) puis
+  rejouée sur le vrai contexte (`DeferredReplayer` + `Sink`), comme le fait `tests/player` du runtime ; sans cela
+  `Canvas:beginFrame()` échoue. Rendu dans une texture RGBA8 privée, relue par blit. Jusqu'à 4 instances par
+  fichier : deux calques sur le même `.riv` à des temps ou valeurs différents gardent chacun la leur.
+- `src/RvCore.cpp` (`CliSource`) — **flux CLI** (`rive <dossier> --commands`) : processus headless gardé vivant
+  (`data`, `advance`, `screenshot`). Le CLI rend sur fond opaque : deux copies de travail (fond d'artboard noir /
+  blanc, dans `~/Library/Caches/RivePlayer/`) et alpha = 1 − (B − N). Le projet d'origine n'est jamais écrit ; une
+  modification de ses fichiers resynchronise les copies.
+- `src/RivePlayer.cpp` — l'effet. Paramètres (index ExtendScript) : 1 Source (id du registre
+  `~/Library/Application Support/RivePlayer/sources.tsv`) · 2 bouton « Load… » (fichier `.riv` ou dossier) ·
+  3 **Artboard** (0 = artboard par défaut du fichier, n = le n-ième ; le libellé affiche le nom, « Artboard 2/5 : Intro ») ·
+  4 Layer time · 5 **Time (s)** (à clés = le retiming, actif quand Layer time est décoché) · 6 Transparent background ·
+  7 **groupe « View Model »** (replié, contient tout ce qui suit, paramètres animables) · 8–19 N1..N12 (nombres du ViewModel) · 20–25 B1..B6 (booléens) · 26–29 C1..C4 (couleurs). Les index ont glissé de 1
+  le 05/12 avec l'ajout d'Artboard, puis de 1 encore (début de groupe) avec le groupe View Model (ids 7 et 8) (les projets enregistrés suivent : AE retrouve les paramètres par leur id). Les paramètres génériques
+  sont renommés d'après les propriétés du ViewModel et prennent leurs valeurs par défaut au chargement. Rendu à la
+  résolution d'aperçu d'AE (moitié, quart…). Erreur → image vide, statut dans le nom du paramètre Source +
+  `riveplayer.log`, jamais de boîte de dialogue.
+- Temps : les state machines et scripts ne vont que vers l'avant. Avancer = pas de 1/60 s ; reculer = nouvelle
+  instance rejouée depuis 0 (sans dessiner : ~20 ms pour 6 s en direct). Les valeurs du ViewModel sont appliquées à
+  l'image demandée : exactes en lecture séquentielle, approchées quand on saute dans le temps.
+
+## Mesures hors AE (`rv_frame`, M4 Max)
+
+Lecteur direct, 1920×1080 avec alpha, première image 50–450 ms (compilation des shaders du renderer) puis :
+
+| fichier | par image | remarque |
+|---|---|---|
+| `blob_bounce.riv` (physique Luau) | 1–11 ms | identique à la capture du CLI |
+| `coloso_bf.riv` (post-effet par canvas de script) | 2–6 ms | identique à la capture du CLI ; `-d vignette=1 -d grain=0.6` change bien l'image |
+| `disco_lanes.riv` (jeu, API audio) | 1–5 ms | muet |
+| `mdarthur_anim.riv` | 1–20 ms | 88 % de l'image transparente |
+| deux lectures alternées du même fichier (5 s / 2 s) | 1 ms chacune | une instance par lecture |
+| retour arrière de 6 s à 1 s | 6–7 ms | nouvelle instance rejouée depuis 0 |
+
+Balayage des 38 `.riv` du dossier `07_CODE` (builds publiés + `riv_ref` de la communauté), 3 images chacun : 38 lus,
+0 plantage. Un seul rendu incomplet : `ecran_epingles.riv` (publié le 27/10), dont les shaders `pins` et `pinshadow`
+n'ont pas de variante Metal dans le fichier (WGSL, GLSL, HLSL, SPIR-V seulement) → `context:shader()` rend nil ; à
+republier avec le CLI actuel pour vérifier.
+
+Flux CLI (dossier projet) : balle Luau 640×360 avec alpha 7 ms par image ; globe RATP 1920×1080 276–355 ms par
+image en avançant, ~1,2 s pour reculer.
+
+Pourquoi le globe reste lent (mesuré dans le flux de commandes, 05/12) : `advance` coûte 7–12 ms, c'est `screenshot`
+qui coûte ~320 ms en 1080p et encore ~150 ms en 480×270 — donc environ la moitié vient du dessin de la scène par
+son script (10 806 points retracés en Luau à chaque image), le reste de la capture (relecture GPU + PNG). Le plugin
+ne peut pas descendre sous le temps d'un `screenshot`. Ce qui a été fait : une seule capture par image quand la
+scène est opaque (détecté sur une image à deux captures, revérifié toutes les 30 images), état suivi par processus,
+une capture d'amorçage après chargement ou changement de taille (la première sort légèrement différente : 569 Ko
+contre 1,1 Mo ensuite). **Globe publié en `.riv`** (`samples/globe.riv`, `rive --publish=local` d'une copie, Workspace Mysteropodes, 05/12) lu
+par le lecteur direct : **7–13 ms par image** en 1920×1080, image identique à la capture du CLI à 4 s (différence
+moyenne 0,01). L'estimation « ~150 ms » faite avant mesure était fausse : le coût était dans la capture du CLI. Reste
+le saut dans le temps : ~0,75 s pour avancer de 3 s d'un coup, ~0,5 s pour revenir à 2 s (pas de 1/60 s rejoués).
+
+## Limites / suite
+
+- State machine par défaut de l'artboard seulement.
+- 8 bits par couche, pas de flou de mouvement, pas de déclencheurs ni de chaînes en paramètres, `ScriptInput*` non
+  exposés (seul le ViewModel l'est : lier `temps` & co à des propriétés du ViewModel).
+- Polices et images hors du `.riv` : cherchées à côté du fichier.
+- Un projet que le CLI actuel ne compile plus (ex. `mdarthur_anim`, 3 101 erreurs) ne se lit pas en dossier ; son
+  `.riv` déjà publié, lui, se lit.
+- Non signé (ad hoc) : à signer Developer ID avant de le donner à quelqu'un d'autre.
+
+## Build
+
+Dépendances hors kDrive, dans `~/.cache/ae-plugin-deps/` : SDK AE, `rive-runtime` (commit 1dde319) compilé par
 
 ```bash
-./build.sh            # plugin + rv_frame, in ~/.cache/ae-plugin-deps/build-RivePlayer
-./build.sh install    # copy into After Effects (After Effects closed)
-./build.sh dist       # zip
+cd ~/.cache/ae-plugin-deps/rive-runtime/renderer && ../build/build_rive.sh ninja release --with_rive_tools --with_rive_scripting --with_rive_audio=external
 ```
 
-Windows (compiled by the CI, not yet run in After Effects there): `.\build.ps1 runtime`, then `.\build.ps1`.
+(demande le composant Xcode « Metal Toolchain » : `xcodebuild -downloadComponent MetalToolchain`).
+
+```bash
+./build.sh            # plugin + rv_frame dans ~/.cache/ae-plugin-deps/build-RivePlayer (rien n'est chargé par AE)
+./build.sh install    # copie dans ~/AE-Dev-Plugins — AE fermé, et seulement avec l'accord de Cyril
+~/.cache/ae-plugin-deps/build-RivePlayer/rv_frame <fichier.riv | projet> --props -t 1 -t 2 -d rayon=90 -s 1920x1080 -o /tmp/essai
+```

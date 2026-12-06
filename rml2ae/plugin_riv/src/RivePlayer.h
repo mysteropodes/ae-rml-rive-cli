@@ -32,12 +32,14 @@ enum {
     RV_PARAM_LAYER_TIME,    // on: the Rive time is the layer's time; off: the "Time" parameter
     RV_PARAM_TIME,          // seconds, keyable: this is the retiming handle
     RV_PARAM_ALPHA,         // transparent background (two passes) or opaque (one pass, faster)
+    RV_PARAM_VM_START,      // start of the collapsible "View Model" group (no value)
     RV_PARAM_N1,
     RV_PARAM_N12 = RV_PARAM_N1 + RV_NUM_NUMBERS - 1,
     RV_PARAM_B1,
     RV_PARAM_B6 = RV_PARAM_B1 + RV_NUM_BOOLS - 1,
     RV_PARAM_C1,
     RV_PARAM_C4 = RV_PARAM_C1 + RV_NUM_COLORS - 1,
+    RV_PARAM_VM_END,
     RV_NUM_PARAMS
 };
 
@@ -49,6 +51,8 @@ enum {
     RV_ID_TIME = 4,
     RV_ID_ALPHA = 5,
     RV_ID_ARTBOARD = 6,
+    RV_ID_VM_START = 7,
+    RV_ID_VM_END = 8,
     RV_ID_N1 = 10,   // .. 21
     RV_ID_B1 = 30,   // .. 35
     RV_ID_C1 = 40    // .. 43

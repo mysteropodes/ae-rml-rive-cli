@@ -134,6 +134,8 @@ static PF_Err ParamsSetup(PF_InData* in_data, PF_OutData* out_data) {
     PF_ADD_FLOAT_SLIDERX("Time (s)", 0, 36000, 0, 10, 0, PF_Precision_THOUSANDTHS, 0, 0, RV_ID_TIME);
     AEFX_CLR_STRUCT(def);
     PF_ADD_CHECKBOXX("Transparent background", TRUE, PF_ParamFlag_CANNOT_TIME_VARY, RV_ID_ALPHA);
+    AEFX_CLR_STRUCT(def);
+    PF_ADD_TOPICX("View Model", PF_ParamFlag_START_COLLAPSED, RV_ID_VM_START);
     for (int i = 0; i < RV_NUM_NUMBERS; ++i) {
         char name[32];
         std::snprintf(name, sizeof name, "N%d", i + 1);
@@ -152,6 +154,8 @@ static PF_Err ParamsSetup(PF_InData* in_data, PF_OutData* out_data) {
         AEFX_CLR_STRUCT(def);
         PF_ADD_COLOR(name, 255, 255, 255, RV_ID_C1 + i);
     }
+    AEFX_CLR_STRUCT(def);
+    PF_END_TOPIC(RV_ID_VM_END);
     out_data->num_params = RV_NUM_PARAMS;
     return PF_Err_NONE;
 }
@@ -355,7 +359,7 @@ static PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRend
     PF_Pixel col[RV_NUM_COLORS];
     std::memset(col, 0, sizeof col);
     for (int i = RV_PARAM_SOURCE; i < RV_NUM_PARAMS; ++i) {
-        if (i == RV_PARAM_LOAD) continue;
+        if (i == RV_PARAM_LOAD || i == RV_PARAM_VM_START || i == RV_PARAM_VM_END) continue;
         PF_ParamDef def;
         AEFX_CLR_STRUCT(def);
         ERR(PF_CHECKOUT_PARAM(in_data, i, in_data->current_time, in_data->time_step, in_data->time_scale, &def));
