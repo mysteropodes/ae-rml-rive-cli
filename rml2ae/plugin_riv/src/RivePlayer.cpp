@@ -22,6 +22,7 @@
 #include "RvDialog.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -180,7 +181,8 @@ static PF_Err UpdateParamsUI(PF_InData* in_data, PF_OutData* out_data, PF_ParamD
         else if (!status.empty()) label = "Source (error, see log)";
         else if (src) label = "Source: " + baseName(rv::resolveSource(id));
         std::snprintf(d.PF_DEF_NAME, sizeof(d.PF_DEF_NAME), "%s", label.c_str());
-        ERR(pu->PF_UpdateParamUI(in_data->effect_ref, RV_PARAM_SOURCE, &d));
+        if (std::strcmp(d.PF_DEF_NAME, params[RV_PARAM_SOURCE]->PF_DEF_NAME) != 0 || d.ui_flags != params[RV_PARAM_SOURCE]->ui_flags)
+            ERR(pu->PF_UpdateParamUI(in_data->effect_ref, RV_PARAM_SOURCE, &d));
     }
     const int artboard = (int)std::lround(params[RV_PARAM_ARTBOARD]->u.fs_d.value);
     {
@@ -195,13 +197,15 @@ static PF_Err UpdateParamsUI(PF_InData* in_data, PF_OutData* out_data, PF_ParamD
             else label = "Artboard " + std::to_string(artboard) + "/" + count + ": " + names[(size_t)artboard - 1];
         }
         std::snprintf(d.PF_DEF_NAME, sizeof(d.PF_DEF_NAME), "%s", label.c_str());
-        ERR(pu->PF_UpdateParamUI(in_data->effect_ref, RV_PARAM_ARTBOARD, &d));
+        if (std::strcmp(d.PF_DEF_NAME, params[RV_PARAM_ARTBOARD]->PF_DEF_NAME) != 0 || d.ui_flags != params[RV_PARAM_ARTBOARD]->ui_flags)
+            ERR(pu->PF_UpdateParamUI(in_data->effect_ref, RV_PARAM_ARTBOARD, &d));
     }
     {
         // the Time slider only counts when "Layer time" is off
         PF_ParamDef d = *params[RV_PARAM_TIME];
         if (params[RV_PARAM_LAYER_TIME]->u.bd.value) d.ui_flags |= PF_PUI_DISABLED; else d.ui_flags &= ~PF_PUI_DISABLED;
-        ERR(pu->PF_UpdateParamUI(in_data->effect_ref, RV_PARAM_TIME, &d));
+        if (std::strcmp(d.PF_DEF_NAME, params[RV_PARAM_TIME]->PF_DEF_NAME) != 0 || d.ui_flags != params[RV_PARAM_TIME]->ui_flags)
+            ERR(pu->PF_UpdateParamUI(in_data->effect_ref, RV_PARAM_TIME, &d));
     }
     std::vector<std::string> nn(RV_NUM_NUMBERS), bn(RV_NUM_BOOLS), cn(RV_NUM_COLORS);
     if (src) {
@@ -218,7 +222,8 @@ static PF_Err UpdateParamsUI(PF_InData* in_data, PF_OutData* out_data, PF_ParamD
         std::string label = !used.empty() ? used : std::string(prefix) + std::to_string(n) + " (unused)";
         std::snprintf(d.PF_DEF_NAME, sizeof(d.PF_DEF_NAME), "%s", label.c_str());
         if (!used.empty()) d.ui_flags &= ~PF_PUI_DISABLED; else d.ui_flags |= PF_PUI_DISABLED;
-        ERR(pu->PF_UpdateParamUI(in_data->effect_ref, paramIndex, &d));
+        if (std::strcmp(d.PF_DEF_NAME, params[paramIndex]->PF_DEF_NAME) != 0 || d.ui_flags != params[paramIndex]->ui_flags)
+            ERR(pu->PF_UpdateParamUI(in_data->effect_ref, paramIndex, &d));
     };
     for (int i = 0; i < RV_NUM_NUMBERS; ++i) rename(RV_PARAM_N1 + i, nn[i], "N", i + 1);
     for (int i = 0; i < RV_NUM_BOOLS; ++i) rename(RV_PARAM_B1 + i, bn[i], "B", i + 1);
@@ -386,6 +391,7 @@ static PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRend
 
         rv::Frame frame;
         bool have = false;
+        double frameMs = 0, frameT = 0;
         std::string problem;
         const int w = (int)(prd->layerRect.right - prd->layerRect.left), h = (int)(prd->layerRect.bottom - prd->layerRect.top);
         if (!err && id > 0 && w > 0 && h > 0) {
@@ -407,10 +413,33 @@ static PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRend
                 const double seconds = num[RV_PARAM_LAYER_TIME] != 0
                                            ? (in_data->time_scale ? (double)in_data->current_time / in_data->time_scale : 0.0)
                                            : num[RV_PARAM_TIME];
+                const auto t0 = std::chrono::steady_clock::now();
                 have = src->frame(seconds, values, w, h, num[RV_PARAM_ALPHA] != 0, frame, problem, artboard, num[RV_PARAM_LIVE] != 0);
+                frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                frameT = seconds;
             }
         }
+        const auto c0 = std::chrono::steady_clock::now();
         if (!err) FrameToWorld(have ? &frame : nullptr, prd->layerRect.left - prd->outRect.left, prd->layerRect.top - prd->outRect.top, outW, fmt);
+        {
+            // timings in the log: every slow render, and an average every 60 renders
+            const double copyMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+            static std::mutex statMutex;
+            static double sumFrame = 0, sumCopy = 0;
+            static int count = 0;
+            std::lock_guard<std::mutex> lk(statMutex);
+            sumFrame += frameMs; sumCopy += copyMs; ++count;
+            char b[200];
+            if (frameMs + copyMs > 100) {
+                std::snprintf(b, sizeof b, "slow render: t=%.3f s %dx%d, rive %.0f ms, copy to After Effects %.0f ms", frameT, w, h, frameMs, copyMs);
+                rv::logLine(b);
+            }
+            if (count >= 60) {
+                std::snprintf(b, sizeof b, "last %d renders: rive %.1f ms, copy to After Effects %.1f ms on average (%dx%d)", count, sumFrame / count, sumCopy / count, w, h);
+                rv::logLine(b);
+                sumFrame = sumCopy = 0; count = 0;
+            }
+        }
         if (!err && id > 0) setStatus(id, have ? "" : problem);
     }
     if (inW) ERR2(extra->cb->checkin_layer_pixels(in_data->effect_ref, RV_CHECKOUT_INPUT));

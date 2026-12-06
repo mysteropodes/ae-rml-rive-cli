@@ -334,6 +334,11 @@ private:
         if (other && players_.size() >= kMaxPlayers) return other;
         auto fresh = instantiate(artboard, err);
         if (!fresh) return nullptr;
+        {
+            char b[160];
+            snprintf(b, sizeof b, "new instance replayed from 0 to %.3f s (%s, %zu kept)", t, live ? "live edit on" : "live edit off", players_.size());
+            logLine(b);
+        }
         if (players_.size() >= kMaxPlayers) {
             size_t lru = 0;
             for (size_t i = 1; i < players_.size(); ++i) if (players_[i]->lastUse < players_[lru]->lastUse) lru = i;
