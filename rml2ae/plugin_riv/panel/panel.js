@@ -56,7 +56,11 @@
     var h = Math.round(w * ratio);
     if (h > maxH) { h = maxH; w = Math.round(h / ratio); }
     cv.style.width = w + 'px'; cv.style.height = h + 'px';
-    if (st.rive) { try { st.rive.resizeDrawingSurfaceToCanvas(); } catch (e) {} }
+    // the drawing surface follows the Res menu: a fraction of the artboard's size, never more than the panel shows
+    var scale = parseFloat($('res').value) || 1;
+    var px = Math.min(st.size[0] * scale, w * (window.devicePixelRatio || 1));
+    st.surface = [Math.round(px), Math.round(px * ratio)];
+    if (st.rive) { try { st.rive.resizeDrawingSurfaceToCanvas(Math.max(0.05, px / Math.max(1, w))); } catch (e) {} }
   }
   function start() {
     if (st.rive) { try { st.rive.cleanup(); } catch (e) {} st.rive = null; st.vmi = null; }
@@ -117,9 +121,35 @@
     st.last = now;
     $('clock').textContent = st.elapsed.toFixed(2) + ' s';
     if (now - st.fpsAt >= 1000) {
-      $('fps').textContent = st.rive ? Math.round(st.frames * 1000 / (now - st.fpsAt)) + ' fps' : '';
+      st.fps = st.rive ? Math.round(st.frames * 1000 / (now - st.fpsAt)) : 0;
+      $('fps').textContent = st.rive ? st.fps + ' fps' : '';
+      diag();
       st.frames = 0; st.fpsAt = now;
     }
+  }
+
+  // ---- diagnostics: one line every 5 s in RivePlayer/live-panel.log, beside the plugin's log
+  var diagAt = 0, gpuName = null;
+  function diag() {
+    if (!inCep || !st.rive) return;
+    var now = Date.now();
+    if (now - diagAt < 5000) return;
+    diagAt = now;
+    try {
+      if (gpuName === null) {
+        var gl = document.createElement('canvas').getContext('webgl2');
+        var ext = gl && gl.getExtension('WEBGL_debug_renderer_info');
+        gpuName = gl ? String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : 'no webgl2';
+      }
+      var dir = window.__adobe_cep__.getSystemPath('userData') + '/RivePlayer';
+      var path = dir + '/live-panel.log';
+      var old = window.cep.fs.readFile(path);
+      var text = (old.err ? '' : old.data);
+      if (text.length > 60000) text = text.substring(text.length - 30000);
+      text += new Date().toISOString() + '  ' + st.name + '  ' + st.fps + ' fps  surface ' + (st.surface || []).join('x') +
+        '  dpr ' + window.devicePixelRatio + '  ' + gpuName + '  ' + navigator.userAgent.replace(/^.*(Chrome\/[0-9.]+).*$/, '$1') + '\n';
+      window.cep.fs.writeFile(path, text);
+    } catch (e) {}
   }
 
   // ---- view model
@@ -311,6 +341,7 @@
   });
   document.addEventListener('keydown', function (e) { if (e.key === ' ' && !/^(INPUT|SELECT|BUTTON)$/.test(e.target.tagName)) { e.preventDefault(); $('play').click(); } });
   window.addEventListener('resize', layoutCanvas);
+  $('res').addEventListener('change', layoutCanvas);
   if (!inCep) { $('fromLayer').disabled = true; $('fromLayer').title = 'Only inside After Effects'; }
 
   wasmReady();

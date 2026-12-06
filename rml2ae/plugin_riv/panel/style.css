@@ -31,3 +31,5 @@ footer { border-top: 1px solid var(--line); }
 #status { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
 #status.err { color: #e8806a; }
 footer label { display: flex; align-items: center; gap: 3px; }
+#transport select { background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 3px; font: inherit; margin-left: auto; }
+#transport #fps { margin-left: 0; min-width: 40px; text-align: right; }
