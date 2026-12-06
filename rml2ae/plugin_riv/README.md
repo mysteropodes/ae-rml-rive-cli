@@ -68,7 +68,7 @@ choisir le `.riv`. Le dossier projet reste utile tant qu'on modifie les sources 
   `~/Library/Application Support/RivePlayer/sources.tsv`) · 2 bouton « Load… » (fichier `.riv` ou dossier) ·
   3 **Artboard** (0 = artboard par défaut du fichier, n = le n-ième ; le libellé affiche le nom, « Artboard 2/5 : Intro ») ·
   4 Layer time · 5 **Time (s)** (à clés = le retiming, actif quand Layer time est décoché) · 6 Transparent background ·
-  7 **groupe « View Model »** (replié, contient tout ce qui suit, paramètres animables) · 8–19 N1..N12 (nombres du ViewModel) · 20–25 B1..B6 (booléens) · 26–29 C1..C4 (couleurs). Les index ont glissé de 1
+  7 **Live edit (fast)** (coché : une valeur modifiée est appliquée à l'état déjà atteint, donc temps réel même sur un script lourd ; décoché : rejeu depuis 0, déterministe mais ~2,4 s par changement sur particules_vent) · 8 **groupe « View Model »** (replié, contient tout ce qui suit, paramètres animables) · 9–20 N1..N12 (nombres du ViewModel) · 21–26 B1..B6 (booléens) · 27–30 C1..C4 (couleurs). Les index ont glissé de 1
   le 05/12 avec l'ajout d'Artboard, puis de 1 encore (début de groupe) avec le groupe View Model (ids 7 et 8) (les projets enregistrés suivent : AE retrouve les paramètres par leur id). Les paramètres génériques
   sont renommés d'après les propriétés du ViewModel et prennent leurs valeurs par défaut au chargement. Rendu à la
   résolution d'aperçu d'AE (moitié, quart…). Erreur → image vide, statut dans le nom du paramètre Source +

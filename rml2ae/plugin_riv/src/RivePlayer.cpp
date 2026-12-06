@@ -135,6 +135,8 @@ static PF_Err ParamsSetup(PF_InData* in_data, PF_OutData* out_data) {
     AEFX_CLR_STRUCT(def);
     PF_ADD_CHECKBOXX("Transparent background", TRUE, PF_ParamFlag_CANNOT_TIME_VARY, RV_ID_ALPHA);
     AEFX_CLR_STRUCT(def);
+    PF_ADD_CHECKBOXX("Live edit (fast)", TRUE, PF_ParamFlag_CANNOT_TIME_VARY, RV_ID_LIVE);
+    AEFX_CLR_STRUCT(def);
     PF_ADD_TOPICX("View Model", PF_ParamFlag_START_COLLAPSED, RV_ID_VM_START);
     for (int i = 0; i < RV_NUM_NUMBERS; ++i) {
         char name[32];
@@ -365,7 +367,7 @@ static PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRend
         ERR(PF_CHECKOUT_PARAM(in_data, i, in_data->current_time, in_data->time_step, in_data->time_scale, &def));
         if (err) break;
         if (i >= RV_PARAM_C1 && i <= RV_PARAM_C4) col[i - RV_PARAM_C1] = def.u.cd.value;
-        else if (i == RV_PARAM_LAYER_TIME || i == RV_PARAM_ALPHA || (i >= RV_PARAM_B1 && i <= RV_PARAM_B6)) num[i] = def.u.bd.value ? 1 : 0;
+        else if (i == RV_PARAM_LAYER_TIME || i == RV_PARAM_ALPHA || i == RV_PARAM_LIVE || (i >= RV_PARAM_B1 && i <= RV_PARAM_B6)) num[i] = def.u.bd.value ? 1 : 0;
         else num[i] = def.u.fs_d.value;
         ERR2(PF_CHECKIN_PARAM(in_data, &def));
     }
@@ -405,7 +407,7 @@ static PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRend
                 const double seconds = num[RV_PARAM_LAYER_TIME] != 0
                                            ? (in_data->time_scale ? (double)in_data->current_time / in_data->time_scale : 0.0)
                                            : num[RV_PARAM_TIME];
-                have = src->frame(seconds, values, w, h, num[RV_PARAM_ALPHA] != 0, frame, problem, artboard);
+                have = src->frame(seconds, values, w, h, num[RV_PARAM_ALPHA] != 0, frame, problem, artboard, num[RV_PARAM_LIVE] != 0);
             }
         }
         if (!err) FrameToWorld(have ? &frame : nullptr, prd->layerRect.left - prd->outRect.left, prd->layerRect.top - prd->outRect.top, outW, fmt);

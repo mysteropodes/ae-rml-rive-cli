@@ -175,7 +175,7 @@ public:
     }
     std::string describe() override { return path_ + " (rive-runtime, " + gpu::backendName() + ")"; }
 
-    bool frame(double t, const std::vector<Value>& values, int w, int h, bool alpha, Frame& out, std::string& err, int artboard) override {
+    bool frame(double t, const std::vector<Value>& values, int w, int h, bool alpha, Frame& out, std::string& err, int artboard, bool live) override {
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         gpu::Scope scope;
         {
@@ -183,7 +183,7 @@ public:
             if (t < 0) t = 0;
             if (!ensureFile(err)) return false;
             // state machines and scripts only run forward: going back = a fresh instance replayed from 0
-            Player* pl = pick(artboard, t, values, err);
+            Player* pl = pick(artboard, t, values, err, live);
             if (!pl) return false;
             const bool changed = applyValues(*pl, values);
             double left = t - pl->time;
@@ -320,7 +320,7 @@ private:
     }
     // The instance that reaches `t` with the least work. State machines and scripts only run forward, so going back
     // means a fresh instance replayed from 0.
-    Player* pick(int artboard, double t, const std::vector<Value>& values, std::string& err) {
+    Player* pick(int artboard, double t, const std::vector<Value>& values, std::string& err, bool live) {
         Player *same = nullptr, *other = nullptr;   // the latest not past t: with these values / with other values
         for (auto& p : players_) {
             if (p->index != artboard || p->time > t + 1e-6) continue;
@@ -328,6 +328,8 @@ private:
             if (!slot || p->time > slot->time) slot = p.get();
         }
         if (same) return same;
+        // live edit: the values changed, not the time: keep going from the state already reached
+        if (live && other) return other;
         // an instance with other values is another layer's: leave it alone while there is room for a new one
         if (other && players_.size() >= kMaxPlayers) return other;
         auto fresh = instantiate(artboard, err);

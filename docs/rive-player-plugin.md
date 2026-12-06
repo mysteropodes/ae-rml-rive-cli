@@ -31,10 +31,11 @@ the project and pick the `.riv`.
 | 4 | Layer time | on: the Rive time is the layer time |
 | 5 | Time (s) | keyable; the Rive time when Layer time is off. This is the retiming control |
 | 6 | Transparent background | off: opaque frame |
-| 7 | **View Model** (group) | collapsed by default; holds the view model parameters below, all keyable |
-| 8-19 | N1..N12 | the view model's number properties, renamed after them |
-| 20-25 | B1..B6 | boolean properties |
-| 26-29 | C1..C4 | colour properties |
+| 7 | Live edit (fast) | on: a changed view model value is applied to the state already reached, so editing a parameter stays real time even on a heavy script. Off: the file is replayed from 0 with the new values (the picture then never depends on the edit history, but a heavy script takes seconds per change) |
+| 8 | **View Model** (group) | collapsed by default; holds the view model parameters below, all keyable |
+| 9-20 | N1..N12 | the view model's number properties, renamed after them |
+| 21-26 | B1..B6 | boolean properties |
+| 27-30 | C1..C4 | colour properties |
 
 The generic parameters take the names and default values of the chosen artboard's default view model instance when
 the source is loaded or the artboard changes. Artboards are numbered in file order (`rv_frame file.riv --artboards`
