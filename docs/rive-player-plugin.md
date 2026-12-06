@@ -72,7 +72,7 @@ files in the support folder. Opened in a browser, the panel renders with the Riv
 
 - **From layer** loads the file, artboard and values of the Rive Player effect on the selected layer; **Open…** loads
   any `.riv`.
-- Number fields work like After Effects': drag to change (Shift ×10, Alt ×0.1), click to type. The left column shows
+- Each number has a slider (its span is guessed from the default value and widens on demand; double-click resets) and a field: click to type, or drag on the name or the field (Shift ×10, Alt ×0.1). The left column shows
   the effect parameter each property maps to (N1..N12, B1..B6, C1..C4); "—" marks a property the effect has no slot
   for, editable in the preview only.
 - **Send to effect** writes the values to the effect, as keyframes at the current time when "as keyframes" is ticked

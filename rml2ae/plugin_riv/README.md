@@ -244,3 +244,10 @@ chemin OpenGL, son processus graphique saturait (80 à 130 % d'un cœur) alors q
   fenêtre ouverte, valeurs reprises, modification d'un champ appliquée, chaîne envoyée à `rvlWrite` correcte.
 - **Pas encore vérifié dans AE** : `rvlLaunch` (lancement depuis ExtendScript), `rvlRead`, `rvlWrite`.
 - Enums et triggers : seulement dans le rendu web ; la fenêtre native prend nombres, booléens et couleurs.
+
+Retour d'usage (06/12, 19 h 20) : le panneau marche dans AE avec la fenêtre native, mais le glisser sur le champ
+numérique était très dur à utiliser (pas calculé sur la valeur courante : trop grossier pour les valeurs entre 0 et 1,
+et cible étroite). Remplacé par un vrai curseur par nombre, plus le champ. L'étendue du curseur est déduite de la
+valeur par défaut (0 à 1 pour les petites valeurs, 0 à deux fois le défaut sinon, -10 à 10 pour un défaut nul) et
+s'élargit quand on saisit ou glisse au-delà. Glisser sur le nom ou le champ : toute l'étendue en 300 px, Maj ×10,
+Alt ou Cmd ×0,1. Double-clic sur le curseur : retour à la valeur par défaut.

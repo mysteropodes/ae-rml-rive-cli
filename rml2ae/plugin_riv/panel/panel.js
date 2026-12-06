@@ -254,31 +254,65 @@
     var a = Math.abs(v);
     return String(+v.toFixed(a >= 100 ? 1 : a >= 10 ? 2 : 3));
   }
-  function numberField(p, initial) {
+  // The slider's span is guessed from the default value (a view model property carries no range): 0..1 for small
+  // values, 0..twice the default otherwise, symmetric around 0 when the default is 0 or negative. A value typed or
+  // dragged outside widens it.
+  function guessRange(d) {
+    var a = Math.abs(d);
+    if (d < 0) return [-2 * a, 2 * a];
+    if (a === 0) return [-10, 10];
+    if (a <= 1) return [0, Math.max(1, 2 * a)];
+    return [0, 2 * a];
+  }
+  function numberField(p, initial, row) {
+    var def = (typeof p.initial === 'number' && isFinite(p.initial)) ? p.initial : initial;
+    var range = guessRange(def);
+    var value = initial;
+    var slider = document.createElement('input');
+    slider.type = 'range'; slider.className = 'slide'; slider.step = 'any';
+    slider.setAttribute('aria-label', p.name + ' slider');
     var el = document.createElement('input');
-    el.className = 'num'; el.type = 'text'; el.value = fmt(initial); el.spellcheck = false;
+    el.className = 'num'; el.type = 'text'; el.spellcheck = false;
     el.setAttribute('aria-label', p.name);
-    var value = initial, drag = null;
-    var commit = function (v) { if (!isFinite(v)) return; value = v; el.value = fmt(v); setValue(p, v); };
-    el.addEventListener('pointerdown', function (e) {
-      if (document.activeElement === el) return;
-      e.preventDefault();
-      drag = { x: e.clientX, v: value, moved: false, unit: Math.max(Math.abs(value), 1) / 150 };
-      el.setPointerCapture(e.pointerId);
-    });
-    el.addEventListener('pointermove', function (e) {
-      if (!drag) return;
-      var dx = e.clientX - drag.x;
-      if (!drag.moved && Math.abs(dx) < 3) return;
-      drag.moved = true;
-      commit(drag.v + dx * drag.unit * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1));
-    });
-    el.addEventListener('pointerup', function (e) {
-      if (!drag) return;
-      var moved = drag.moved; drag = null;
-      try { el.releasePointerCapture(e.pointerId); } catch (x) {}
-      if (!moved) { el.focus(); el.select(); }
-    });
+    var widen = function (v) {
+      if (v < range[0]) range[0] = v;
+      if (v > range[1]) range[1] = v;
+      slider.min = range[0]; slider.max = range[1];
+    };
+    var show = function (v) { value = v; widen(v); slider.value = v; el.value = fmt(v); };
+    var commit = function (v) { if (!isFinite(v)) return; show(v); setValue(p, v); };
+    show(initial);
+    slider.addEventListener('input', function () { var v = parseFloat(slider.value); value = v; el.value = fmt(v); setValue(p, v); });
+    slider.addEventListener('dblclick', function () { commit(def); });
+    slider.title = 'Double-click: back to ' + fmt(def);
+    // scrubbing on the name or the number, as in After Effects: the whole span in 300 px, Shift x10, Alt (or Cmd) x0.1
+    var scrub = function (target, focusOnClick) {
+      var drag = null;
+      target.addEventListener('pointerdown', function (e) {
+        if (e.button !== 0 || document.activeElement === el) return;
+        e.preventDefault();
+        drag = { x: e.clientX, v: value, moved: false, unit: (range[1] - range[0]) / 300 };
+        try { target.setPointerCapture(e.pointerId); } catch (x) {}
+      });
+      target.addEventListener('pointermove', function (e) {
+        if (!drag) return;
+        var dx = e.clientX - drag.x;
+        if (!drag.moved && Math.abs(dx) < 2) return;
+        drag.moved = true;
+        commit(drag.v + dx * drag.unit * (e.shiftKey ? 10 : (e.altKey || e.metaKey) ? 0.1 : 1));
+      });
+      var end = function (e) {
+        if (!drag) return;
+        var moved = drag.moved; drag = null;
+        try { target.releasePointerCapture(e.pointerId); } catch (x) {}
+        if (!moved && focusOnClick) { el.focus(); el.select(); }
+      };
+      target.addEventListener('pointerup', end);
+      target.addEventListener('pointercancel', end);
+    };
+    scrub(el, true);
+    var label = row.querySelector('.name');
+    if (label) { label.classList.add('scrub'); scrub(label, false); }
     el.addEventListener('click', function () { if (document.activeElement !== el) { el.focus(); el.select(); } });
     el.addEventListener('keydown', function (e) {
       e.stopPropagation();
@@ -286,12 +320,15 @@
       else if (e.key === 'Escape') { el.value = fmt(value); el.blur(); }
       else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
-        commit(value + (e.key === 'ArrowUp' ? 1 : -1) * Math.max(Math.abs(value), 1) / 100 * (e.shiftKey ? 10 : 1));
+        commit(value + (e.key === 'ArrowUp' ? 1 : -1) * (range[1] - range[0]) / 100 * (e.shiftKey ? 10 : 1));
       }
     });
     el.addEventListener('blur', function () { var v = parseFloat(el.value.replace(',', '.')); if (isFinite(v) && v !== value) commit(v); else el.value = fmt(value); });
-    p.show = function (v) { value = v; el.value = fmt(v); };
-    return el;
+    p.show = show;
+    var box = document.createElement('span');
+    box.className = 'numbox';
+    box.appendChild(slider); box.appendChild(el);
+    return box;
   }
   // given: [{name, type, value}] from the native window; without it the list comes from the web runtime's instance
   function listProps(given) {
@@ -319,7 +356,7 @@
       row.appendChild(slot); row.appendChild(name);
       var cur = (p.name in st.vals) ? st.vals[p.name] : (given ? d.value : (a && p.type !== 'trigger' ? a.value : undefined));
       var input;
-      if (p.type === 'number') input = numberField(p, Number(cur) || 0);
+      if (p.type === 'number') input = numberField(p, Number(cur) || 0, row);
       else if (p.type === 'boolean') {
         input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!cur;
         input.addEventListener('change', function () { setValue(p, input.checked); });
@@ -338,7 +375,7 @@
         input = document.createElement('button'); input.textContent = 'Fire';
         input.addEventListener('click', function () { var t = accessor(p); if (t) t.trigger(); });
       }
-      input.setAttribute('aria-label', p.name);
+      if (p.type !== 'number') input.setAttribute('aria-label', p.name);
       row.appendChild(input);
       box.appendChild(row);
     });

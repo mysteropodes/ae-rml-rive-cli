@@ -19,11 +19,15 @@ footer { border-top: 1px solid var(--line); }
 #clock { font-variant-numeric: tabular-nums; min-width: 56px; }
 #fps { font-variant-numeric: tabular-nums; margin-left: auto; }
 #props { flex: 1; overflow-y: auto; padding: 4px 8px 8px; min-height: 60px; }
-.row { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-height: 22px; }
-.row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row { display: flex; align-items: center; gap: 8px; padding: 2px 0; min-height: 24px; }
+.row .name { flex: 0 1 34%; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .name.scrub { cursor: ew-resize; }
+.row > input[type=checkbox], .row > input[type=color], .row > select, .row > button { margin-left: auto; }
 .row .slot { color: var(--dim); width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
 .row.off .slot { color: #b98a3a; }
-.num { width: 76px; background: var(--field); color: var(--accent); border: 1px solid var(--line); border-radius: 3px; padding: 2px 5px; font: inherit; font-variant-numeric: tabular-nums; text-align: right; cursor: ew-resize; }
+.numbox { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.slide { flex: 1; min-width: 40px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.num { width: 62px; flex: none; background: var(--field); color: var(--accent); border: 1px solid var(--line); border-radius: 3px; padding: 2px 5px; font: inherit; font-variant-numeric: tabular-nums; text-align: right; cursor: ew-resize; }
 .num:focus { cursor: text; color: var(--text); }
 .row input[type=color] { width: 40px; height: 18px; padding: 0; border: 1px solid var(--line); background: none; }
 .row select { background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 3px; font: inherit; }
