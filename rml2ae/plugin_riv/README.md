@@ -134,3 +134,14 @@ cd ~/.cache/ae-plugin-deps/rive-runtime/renderer && ../build/build_rive.sh ninja
 ./build.sh install    # copie dans ~/AE-Dev-Plugins — AE fermé, et seulement avec l'accord de Cyril
 ~/.cache/ae-plugin-deps/build-RivePlayer/rv_frame <fichier.riv | projet> --props -t 1 -t 2 -d rayon=90 -s 1920x1080 -o /tmp/essai
 ```
+
+## Retour en arrière et édition (06/12 au soir)
+
+Mesuré dans AE sur `particules_vent.riv` (17 400 grains, script lourd) : après chaque changement de paramètre, AE met
+en cache les images autour de la tête de lecture, donc aussi *avant*. Un script ne se rembobine pas : chaque pas en
+arrière rejouait le fichier depuis 0 (3 s par image), ce qui bloquait l'interface.
+- Un rejeu depuis 0 garde maintenant en mémoire les images juste avant le temps demandé (jusqu'à 48 images ou 256 Mo,
+  au pas d'image de la comp) : les pas en arrière suivants sortent de la mémoire (0,2 ms au lieu de 3 s).
+- Le rejeu s'interrompt dès qu'AE signale une action de l'utilisateur (`PF_ABORT`) ; l'avance déjà faite est gardée.
+- Le journal note chaque rendu de plus de 100 ms et chaque rejeu depuis 0.
+- `rv_frame --step 0.04` (pas d'image de l'hôte), `--edit chemin=valeur` et `--live` rejouent ces cas hors AE.

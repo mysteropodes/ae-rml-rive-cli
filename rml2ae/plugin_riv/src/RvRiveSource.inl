@@ -175,58 +175,112 @@ public:
     }
     std::string describe() override { return path_ + " (rive-runtime, " + gpu::backendName() + ")"; }
 
-    bool frame(double t, const std::vector<Value>& values, int w, int h, bool alpha, Frame& out, std::string& err, int artboard, bool live) override {
+    bool frame(double t, const std::vector<Value>& values, int w, int h, bool alpha, Frame& out, std::string& err, int artboard, bool live,
+               FrameHints* hints) override {
         std::lock_guard<std::mutex> lk(g_gpuMutex);
         gpu::Scope scope;
-        {
-            if (w <= 0 || h <= 0) { err = "empty size"; return false; }
-            if (t < 0) t = 0;
-            if (!ensureFile(err)) return false;
-            // state machines and scripts only run forward: going back = a fresh instance replayed from 0
-            Player* pl = pick(artboard, t, values, err, live);
-            if (!pl) return false;
-            const bool changed = applyValues(*pl, values);
-            double left = t - pl->time;
+        if (w <= 0 || h <= 0) { err = "empty size"; return false; }
+        if (t < 0) t = 0;
+        if (!ensureFile(err)) return false;
+        // frames rendered ahead by an earlier replay (see below)
+        std::string key = std::to_string(artboard) + "|" + std::to_string(w) + "x" + std::to_string(h) + (alpha ? "|a" : "|o");
+        for (const auto& v : values) key += "|" + v.path + "=" + v.text;
+        const long long tick = std::llround(t * 100000.0);
+        for (auto& c : kept_) {
+            if (c.tick != tick || c.key != key) continue;
+            c.use = ++useClock_;
+            out = c.frame;
+            return true;
+        }
+        // state machines and scripts only run forward: going back = a fresh instance replayed from 0
+        Player* pl = pick(artboard, t, values, err, live);
+        if (!pl) return false;
+        const bool fresh = !pl->advancedOnce;
+        const bool changed = applyValues(*pl, values);
+        // A replay from 0 is the expensive case, and a host that walks back in time (After Effects caching the frames
+        // before the playhead, a scrub to the left) asks for it at every frame. So the replay also keeps the frames
+        // just before `t`: the next steps back are then served from memory.
+        std::vector<double> stops;
+        if (fresh && hints && hints->frameStep > 1e-4 && t - pl->time > 4 * hints->frameStep) {
+            const size_t bytes = (size_t)w * h * 4;
+            int n = (int)std::min<size_t>(48, kKeepBytes / std::max<size_t>(1, bytes));
+            for (int k = n; k >= 1; --k) { const double s = t - k * hints->frameStep; if (s > pl->time + 1e-6) stops.push_back(s); }
+        }
+        stops.push_back(t);
+        for (double stop : stops) {
+            double left = stop - pl->time;
+            int steps = 0;
             while (left > 1e-9) {
                 const double dt = left > kStep ? kStep : left;
                 pl->scene->advanceAndApply((float)dt);
+                pl->time += dt;
                 left -= dt;
+                if (++steps % 8 == 0 && hints && hints->cancel && hints->cancel()) {
+                    // the instance stays where it got to: the next call goes on from there
+                    pl->advancedOnce = true;
+                    pl->lastUse = ++useClock_;
+                    hints->cancelled = true;
+                    err = "cancelled";
+                    return false;
+                }
             }
             if (!pl->advancedOnce || changed) pl->scene->advanceAndApply(0);   // settle bindings before the draw
             pl->advancedOnce = true;
-            pl->time = t;
-            pl->lastUse = ++useClock_;
-
-            if (!surface_ || w != w_ || h != h_) {
-                gpu::freeSurface(surface_);
-                surface_ = gpu::makeSurface(w, h, err);
-                if (!surface_) return false;
-                w_ = w; h_ = h;
-            }
-            // The frame is recorded (2D + script canvases + script GPU passes), then replayed on the real context.
-            Sink sink(gpu::target(surface_), w, h, alpha ? 0x00000000 : 0xFF1D1D1D);
-            session_->oreContext().setTarget(rive::ore::Context::TargetDesc::color8((uint32_t)w, (uint32_t)h, false));
-            session_->recordOreReplayMarker();
-            {
-                auto renderer = session_->makeScreenRenderer();
-                renderer->save();
-                renderer->align(rive::Fit::contain, rive::Alignment::center, rive::AABB(0, 0, (float)w, (float)h), pl->artboard->bounds());
-                pl->artboard->drawInternal(renderer.get());
-                renderer->restore();
-            }
-            replayer_->replayFrame(*session_, sink);
-            session_->resetFrame();
-            if (!sink.screenOpen()) sink.beginScreenFrame(0);   // nothing drawn: still clear the target
-            out.width = w;
-            out.height = h;
-            out.rgba.resize((size_t)w * h * 4);
-            // flushes the open frame into the layer's texture and reads it back: premultiplied RGBA8, top row first
-            if (!gpu::flushAndRead(surface_, ++g_frameNumber, out.rgba.data())) { err = "the frame could not be read back from the GPU"; return false; }
-            return true;
+            pl->time = stop;
+            if (stop == t) break;
+            Kept c;
+            c.key = key;
+            c.tick = std::llround(stop * 100000.0);
+            c.use = ++useClock_;
+            if (!draw(*pl, w, h, alpha, c.frame, err)) return false;
+            keep(std::move(c));
         }
+        pl->lastUse = ++useClock_;
+        return draw(*pl, w, h, alpha, out, err);
     }
 
 private:
+    struct Kept { std::string key; long long tick = 0; Frame frame; uint64_t use = 0; };
+    static constexpr size_t kKeepBytes = 256u * 1024 * 1024;   // frames kept ahead of a walk back in time
+    void keep(Kept c) {
+        size_t total = c.frame.rgba.size();
+        for (auto& k : kept_) total += k.frame.rgba.size();
+        while (total > kKeepBytes && !kept_.empty()) {
+            size_t lru = 0;
+            for (size_t i = 1; i < kept_.size(); ++i) if (kept_[i].use < kept_[lru].use) lru = i;
+            total -= kept_[lru].frame.rgba.size();
+            kept_.erase(kept_.begin() + (long)lru);
+        }
+        kept_.push_back(std::move(c));
+    }
+    bool draw(Player& pl, int w, int h, bool alpha, Frame& out, std::string& err) {
+        if (!surface_ || w != w_ || h != h_) {
+            gpu::freeSurface(surface_);
+            surface_ = gpu::makeSurface(w, h, err);
+            if (!surface_) return false;
+            w_ = w; h_ = h;
+        }
+        // The frame is recorded (2D + script canvases + script GPU passes), then replayed on the real context.
+        Sink sink(gpu::target(surface_), w, h, alpha ? 0x00000000 : 0xFF1D1D1D);
+        session_->oreContext().setTarget(rive::ore::Context::TargetDesc::color8((uint32_t)w, (uint32_t)h, false));
+        session_->recordOreReplayMarker();
+        {
+            auto renderer = session_->makeScreenRenderer();
+            renderer->save();
+            renderer->align(rive::Fit::contain, rive::Alignment::center, rive::AABB(0, 0, (float)w, (float)h), pl.artboard->bounds());
+            pl.artboard->drawInternal(renderer.get());
+            renderer->restore();
+        }
+        replayer_->replayFrame(*session_, sink);
+        session_->resetFrame();
+        if (!sink.screenOpen()) sink.beginScreenFrame(0);   // nothing drawn: still clear the target
+        out.width = w;
+        out.height = h;
+        out.rgba.resize((size_t)w * h * 4);
+        // flushes the open frame into the layer's texture and reads it back: premultiplied RGBA8, top row first
+        if (!gpu::flushAndRead(surface_, ++g_frameNumber, out.rgba.data())) { err = "the frame could not be read back from the GPU"; return false; }
+        return true;
+    }
     bool ensureFile(std::string& err) {
         if (!gpu::ensure(err)) return false;
         const std::filesystem::path fsPath = std::filesystem::u8path(path_);
@@ -238,6 +292,7 @@ private:
         std::ifstream f(fsPath, std::ios::binary);
         std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         players_.clear();
+        kept_.clear();
         file_ = nullptr;
         replayer_.reset();
         session_.reset();
@@ -370,6 +425,7 @@ private:
     std::unique_ptr<rive::cmd::DeferredReplayer> replayer_;
     rive::rcp<rive::File> file_;
     std::vector<std::unique_ptr<Player>> players_;
+    std::vector<Kept> kept_;
     uint64_t useClock_ = 0;
     std::map<int, std::vector<Prop>> props_;   // by artboard (0 = default)
     std::vector<Prop> none_;

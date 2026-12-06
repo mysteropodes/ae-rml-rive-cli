@@ -530,7 +530,7 @@ public:
     }
     std::string describe() override { return dir_ + " (rive CLI stream)"; }
 
-    bool frame(double t, const std::vector<Value>& values, int w, int h, bool alpha, Frame& out, std::string& err, int artboard, bool) override {
+    bool frame(double t, const std::vector<Value>& values, int w, int h, bool alpha, Frame& out, std::string& err, int artboard, bool, FrameHints*) override {
         std::lock_guard<std::mutex> lk(m_);
         if (w <= 0 || h <= 0) { err = "empty size"; return false; }
         if (t < 0) t = 0;

@@ -392,6 +392,7 @@ static PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRend
         rv::Frame frame;
         bool have = false;
         double frameMs = 0, frameT = 0;
+        bool cancelled = false;
         std::string problem;
         const int w = (int)(prd->layerRect.right - prd->layerRect.left), h = (int)(prd->layerRect.bottom - prd->layerRect.top);
         if (!err && id > 0 && w > 0 && h > 0) {
@@ -414,7 +415,12 @@ static PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRend
                                            ? (in_data->time_scale ? (double)in_data->current_time / in_data->time_scale : 0.0)
                                            : num[RV_PARAM_TIME];
                 const auto t0 = std::chrono::steady_clock::now();
-                have = src->frame(seconds, values, w, h, num[RV_PARAM_ALPHA] != 0, frame, problem, artboard, num[RV_PARAM_LIVE] != 0);
+                rv::FrameHints hints;
+                hints.frameStep = in_data->time_scale ? (double)in_data->time_step / in_data->time_scale : 0.0;
+                // a long replay gives way as soon as the user touches something
+                hints.cancel = [in_data]() { return PF_ABORT(in_data) != PF_Err_NONE; };
+                have = src->frame(seconds, values, w, h, num[RV_PARAM_ALPHA] != 0, frame, problem, artboard, num[RV_PARAM_LIVE] != 0, &hints);
+                cancelled = hints.cancelled;
                 frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 frameT = seconds;
             }
@@ -440,7 +446,8 @@ static PF_Err SmartRender(PF_InData* in_data, PF_OutData* out_data, PF_SmartRend
                 sumFrame = sumCopy = 0; count = 0;
             }
         }
-        if (!err && id > 0) setStatus(id, have ? "" : problem);
+        if (!err && id > 0 && !cancelled) setStatus(id, have ? "" : problem);
+        if (!err && cancelled) err = PF_Interrupt_CANCEL;
     }
     if (inW) ERR2(extra->cb->checkin_layer_pixels(in_data->effect_ref, RV_CHECKOUT_INPUT));
     return err;

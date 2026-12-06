@@ -12,6 +12,7 @@ int main(int argc, char** argv) {
     std::vector<double> times;
     std::vector<rv::Value> values, edits;
     bool live = false;
+    double step = 0;
     int w = 1920, h = 1080;
     bool alpha = true, listProps = false, listArtboards = false;
     int artboard = 0;
@@ -24,6 +25,7 @@ int main(int argc, char** argv) {
         else if (a == "-o" && i + 1 < argc) prefix = argv[++i];
         else if (a == "--edit" && i + 1 < argc) { std::string kv = argv[++i]; size_t e = kv.find('='); if (e != std::string::npos) edits.push_back({kv.substr(0, e), kv.substr(e + 1)}); }
         else if (a == "--live") live = true;
+        else if (a == "--step" && i + 1 < argc) step = std::atof(argv[++i]);   // the host's frame duration: frames before a replay are kept
         else if (a == "--opaque") alpha = false;
         else if (a == "--props") listProps = true;
         else if (a == "--artboards") listArtboards = true;
@@ -38,7 +40,9 @@ int main(int argc, char** argv) {
     for (double t : times) {
         rv::Frame f;
         auto t0 = std::chrono::steady_clock::now();
-        if (!src->frame(t, values, w, h, alpha, f, err, artboard)) { std::fprintf(stderr, "t=%g: %s\n", t, err.c_str()); src.reset(); rv::closeAllSources(); return 1; }
+        rv::FrameHints hints;
+        hints.frameStep = step;
+        if (!src->frame(t, values, w, h, alpha, f, err, artboard, live, &hints)) { std::fprintf(stderr, "t=%g: %s\n", t, err.c_str()); src.reset(); rv::closeAllSources(); return 1; }
         double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         // premultiplied -> straight for the PNG
         std::vector<uint8_t> s = f.rgba;

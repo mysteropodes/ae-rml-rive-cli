@@ -8,6 +8,7 @@
 //
 // No After Effects dependency: shared by the plugin and the rv_frame tool.
 #pragma once
+#include <functional>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -38,6 +39,13 @@ struct Frame {
     std::vector<uint8_t> rgba;   // premultiplied RGBA8, top row first
 };
 
+// Optional hints from the host for one frame() call.
+struct FrameHints {
+    double frameStep = 0;             // the host's frame duration in seconds (0 = unknown)
+    std::function<bool()> cancel;     // asked during long replays: true = give up now (the progress made is kept)
+    bool cancelled = false;           // out: frame() returned false because cancel() said so
+};
+
 class Source {
 public:
     // One Source per path, shared by every effect instance: a .riv file (rive-runtime + Rive Renderer, in process)
@@ -50,7 +58,7 @@ public:
     // Renders the artboard at `seconds`, laid out with fit=contain in width x height.
     // alpha=false: one pass, opaque (the viewer's background shows through transparent areas).
     virtual bool frame(double seconds, const std::vector<Value>& values, int width, int height, bool alpha, Frame& out, std::string& err,
-                       int artboard = 0, bool live = false) = 0;
+                       int artboard = 0, bool live = false, FrameHints* hints = nullptr) = 0;
     // live: a changed value goes to the running state (fast editing; the picture then depends on the edit history)
     // instead of replaying the file from 0 with the new values (deterministic, but slow for heavy scripts).
     virtual std::string describe() = 0;   // one line for the log / UI
