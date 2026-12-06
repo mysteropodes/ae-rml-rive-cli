@@ -24,6 +24,15 @@
 #include "rive/viewmodel/runtime/viewmodel_instance_string_runtime.hpp"
 #include "rive/viewmodel/runtime/viewmodel_runtime.hpp"
 
+#ifdef __APPLE__
+#include <pthread.h>
+#include <pthread/qos.h>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -159,8 +168,11 @@ struct Player {
     std::string key;    // prepared instances only: the values it was advanced with (valuesKey)
 };
 const size_t kMaxPlayers = 6;
-const size_t kMaxPrepared = 27;     // instances kept ready in the background: the one at 0, checkpoints, and those of the previous values until replaced
+const size_t kMaxPrepared = 40;     // instances kept ready in the background: the one at 0, checkpoints, and those of the previous values until replaced
 const int kMaxCheckpoints = 12;
+#ifndef WORKERS
+#define WORKERS 5
+#endif
 
 std::string valuesKey(const std::vector<Value>& values) {
     std::string k;
@@ -498,6 +510,17 @@ private:
         }
         return false;
     }
+    int countAtLocked(double time) const {
+        int n = 0;
+        for (const auto& p : pool_)
+            if (p->index == goalArtboard_ && std::fabs(p->time - time) < 1e-6 && (time < 1e-9 || p->key == goalKey_)) ++n;
+        return n;
+    }
+    int buildingCountLocked(double time) const {
+        int n = 0;
+        for (double b : building_) if (std::fabs(b - time) < 1e-6) ++n;
+        return n;
+    }
     bool buildingLocked(double time) const {
         for (double b : building_) if (std::fabs(b - time) < 1e-6) return true;
         return false;
@@ -521,11 +544,15 @@ private:
         if (pool_.size() + building_.size() >= kMaxPrepared) return false;
         bool found = false;
         double best = 0;
-        for (double t : targets) {
-            if (preparedAtLocked(t) || buildingLocked(t)) continue;
-            if (!found) { best = t; found = true; }
-            else if (t <= lastT_ + 1e-6 && (best > lastT_ + 1e-6 || t > best)) best = t;   // the latest one not past the playhead
-            else if (best > lastT_ + 1e-6 && t < best) best = t;
+        // first one of each; then a second of each, since adopting one uses it up and walking back through the
+        // timeline (the host caching behind the playhead) takes them faster than one can be remade
+        for (int depth = 1; depth <= 2 && !found; ++depth) {
+            for (double t : targets) {
+                if (countAtLocked(t) + buildingCountLocked(t) >= depth) continue;
+                if (!found) { best = t; found = true; }
+                else if (t <= lastT_ + 1e-6 && (best > lastT_ + 1e-6 || t > best)) best = t;   // the latest one not past the playhead
+                else if (best > lastT_ + 1e-6 && t < best) best = t;
+            }
         }
         // the instance at 0 serves every value set and every replay: never let it wait behind the checkpoints
         if (found && !preparedAtLocked(0.0) && !buildingLocked(0.0) && best > 0 && ckptBuilt_ > 0) best = 0;
@@ -533,6 +560,12 @@ private:
         return found;
     }
     void worker() {
+        // below the renders: prepared instances must never slow the frame being asked for
+#ifdef __APPLE__
+        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+#elif defined(_WIN32)
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
         for (;;) {
             std::shared_ptr<const std::vector<uint8_t>> bytes;
             std::vector<Value> values;
@@ -617,7 +650,7 @@ private:
             if (workers_.empty()) {
                 // several at once: each checkpoint is its own instance replayed from 0, they do not depend on each other
                 unsigned n = std::thread::hardware_concurrency() / 2;
-                n = n < 1 ? 1 : (n > 4 ? 4 : n);
+                n = n < 1 ? 1 : (n > WORKERS ? WORKERS : n);
                 for (unsigned i = 0; i < n; ++i) workers_.emplace_back([this] { worker(); });
             }
         }

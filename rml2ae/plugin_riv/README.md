@@ -186,3 +186,17 @@ vers 18-22 s), et le cache d'AE qui remonte le temps relançait un rejeu depuis 
   le premier saut fait avant que les points soient prêts (quelques secondes après l'ouverture ou un changement de
   valeurs en mode strict).
 - `rv_frame --jump t` : temps rendus après les `--edit`, avec les valeurs modifiées.
+
+## Points de reprise : deux exemplaires, fils en priorité basse (06/12, 18 h 45)
+
+Journal d'AE avec les points de reprise : 14 adoptions, rendu lent médian 0,5 s (2 à 4 s avant). Reste : adopter un
+point le consomme, et le cache d'AE qui remonte le temps (un bond de 48 images toutes les 0,5 s) les prenait plus vite
+qu'ils ne se refont (5 à 6 s pour un point vers 20 s) : au bout de quelques bonds, départ d'un point lointain (1,3 à
+1,9 s).
+- Chaque point de reprise est préparé en deux exemplaires (les premiers d'abord, les seconds ensuite).
+- Fils d'arrière-plan : 5 au plus, en priorité basse (QoS utility sur macOS, BELOW_NORMAL sur Windows). Essai à 8 fils
+  en priorité normale : le rendu demandé ralentissait de moitié, abandonné.
+- Un bond en arrière de 48 images rend aussi ces 48 images (gardées pour AE) : 0,2 à 0,6 s par bond est donc le débit
+  normal, pas une attente.
+- Mesures hors AE : remontée de 22 s à 0 par bonds, 0,42 s par bond en moyenne ; 60 sauts au hasard sans pause 0,44 s
+  en moyenne ; images identiques au rejeu direct sur 10 fichiers ; mémoire au pic 480 à 660 Mo.

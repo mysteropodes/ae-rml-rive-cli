@@ -59,7 +59,7 @@ background thread, so the script's init is not paid on the render thread. And wh
 (a simulation that runs only a few times faster than real time), checkpoints are prepared in the background along the
 timeline with the current values: a jump then starts from the nearest one instead of from 0. This applies to files
 whose scripts use neither a canvas nor a GPU pass; the others replay synchronously. Renders stay identical to a direct
-replay; the cost is memory (one instance per checkpoint, at most a dozen) and background CPU after a value changes.
+replay; the cost is memory (two instances per checkpoint, at most a dozen checkpoints) and low-priority background CPU after a value changes.
 
 ## Build and install
 
